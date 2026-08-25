@@ -136,7 +136,19 @@ if ($leaked) {
   throw "REFUSING TO PACKAGE: a private key is staged for the zip - $($leaked.FullName -join ', ')"
 }
 
-$zip = Join-Path $OutDir 'GM-Hub-alpha.zip'
+# A zip carrying the Google key is for named testers only, handed over directly. Attaching it
+# to a public GitHub release would publish a credential with read access to every league sheet,
+# permanently and irrevocably - so the name says plainly which zip this is.
+$carriesKey = Test-Path (Join-Path $stage 'service-account.json')
+if ($carriesKey) {
+  Write-Host ''
+  Write-Host 'This build BUNDLES THE GOOGLE KEY.' -ForegroundColor Red
+  Write-Host 'Hand it to named testers directly. Never attach it to a public release.' -ForegroundColor Red
+}
+
+# if/else, not a ternary: this runs under Windows PowerShell 5.1, where `? :` is a parse error.
+if ($carriesKey) { $zipName = 'GM-Hub-alpha-WITH-KEY.zip' } else { $zipName = 'GM-Hub-alpha.zip' }
+$zip = Join-Path $OutDir $zipName
 Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal
 
 $mb = { param($p) [math]::Round((Get-Item $p).Length / 1MB, 1) }

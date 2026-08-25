@@ -9,6 +9,7 @@ import { loadSeasonView } from "./season.js";
 import { loadTryoutView } from "./tryout.js";
 import { loadDraftView } from "./draft.js";
 import { stopWatch } from "./draftwatch.js";
+import { checkForUpdate } from "./updates.js";
 import { loadInvitesView } from "./invites.js";
 
 const statusEl = document.getElementById("bridge-status");
@@ -114,6 +115,7 @@ onSyncFinished(() => {
 });
 
 checkBridge();
+checkForUpdate();
 wireNav();
 loadRosterView();
 loadSyncState();

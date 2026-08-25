@@ -24,4 +24,17 @@
     <UseWPF>true</UseWPF>
   </PropertyGroup>
 
+  <!--
+    The version the update check compares against a GitHub release tag. Bump this when
+    cutting a release, and tag the release to match (v0.2.0 -> 0.2.0). A build whose version
+    is behind the newest tag is what "an update is available" actually means.
+  -->
+  <PropertyGroup>
+    <Version>0.2.0</Version>
+    <AssemblyVersion>0.2.0.0</AssemblyVersion>
+    <FileVersion>0.2.0.0</FileVersion>
+    <Product>GM Hub</Product>
+    <Company>RSC Franchise League</Company>
+  </PropertyGroup>
+
 </Project>

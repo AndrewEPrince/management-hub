@@ -15,8 +15,14 @@ namespace GMHub.Core.Domain;
 /// </summary>
 public static class ExternalLink
 {
-    /// <summary>Exact host matches only. A suffix test would admit "discord.com.evil.test".</summary>
-    private static readonly string[] AllowedHosts = ["discord.com"];
+    /// <summary>
+    /// Exact host matches only. A suffix test would admit "discord.com.evil.test".
+    ///
+    /// github.com is here for one reason: the update notice opens the release page. It is not
+    /// an invitation to widen this list — every entry is a host the app can be made to launch,
+    /// so each one needs a reason of its own.
+    /// </summary>
+    private static readonly string[] AllowedHosts = ["discord.com", "github.com"];
 
     public static bool TryValidate(string? raw, out string safe)
     {

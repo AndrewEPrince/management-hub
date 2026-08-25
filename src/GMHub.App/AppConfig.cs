@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reflection;
 using System.Text.Json;
 using GMHub.Data.Repositories;
 using GMHub.Sync;
@@ -174,6 +175,20 @@ public static class AppConfig
         ["sheet_futures"] = ("Futures log (next season)", "1XWIKNL1HjZspeU5wWGiqHMKJoMlB0Rg4rqc5xla1jQY",
             "The log of next season's future-pick trades. Not the Draft Board's own Futures tab — that one is last season's futures as they resolved into this draft")
     };
+
+    /// <summary>
+    /// Where releases are published. The update check reads this repo's latest release tag and
+    /// compares it with the running build's version.
+    /// </summary>
+    public const string UpdateRepo = "AndrewEPrince/gm-hub";
+
+    /// <summary>The running build's version, from the assembly — never a hand-typed copy.</summary>
+    public static string CurrentVersion =>
+        System.Reflection.Assembly.GetExecutingAssembly()
+            .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion.Split('+')[0]
+        ?? System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)
+        ?? "0.0.0";
 
     public const string InviteLinkKey = "invite_discord_link";
     public const string InviteGmKey = "invite_gm";

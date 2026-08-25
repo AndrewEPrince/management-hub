@@ -52,6 +52,21 @@ public class ExternalLinkTests
         Assert.Equal(string.Empty, safe);
     }
 
+    /// <summary>Added for the update notice, which opens a release page.</summary>
+    [Fact]
+    public void TryValidate_AcceptsAGitHubReleasePage()
+        => Assert.True(ExternalLink.TryValidate(
+            "https://github.com/AndrewEPrince/gm-hub/releases/tag/v0.2.0", out _));
+
+    /// <summary>Allowing github.com must not allow anything that merely looks like it.</summary>
+    [Theory]
+    [InlineData("https://github.com.evil.test/gm-hub")]
+    [InlineData("https://raw.githubusercontent.com/x")]
+    [InlineData("https://gist.github.com/x")]
+    [InlineData("http://github.com/x")]
+    public void TryValidate_StillRefusesLookalikesAndSubdomains(string url)
+        => Assert.False(ExternalLink.TryValidate(url, out _));
+
     [Fact]
     public void TryValidate_MatchesTheHostCaseInsensitively()
         => Assert.True(ExternalLink.TryValidate("https://DISCORD.COM/users/1", out _));

@@ -697,6 +697,21 @@ public partial class MainWindow : Window
             });
         });
 
+        _router.On("updates.check", async _ =>
+        {
+            var result = await UpdateChecker.CheckAsync(AppConfig.UpdateRepo, AppConfig.CurrentVersion);
+            return new
+            {
+                result.Available,
+                result.Latest,
+                result.Current,
+                result.Url,
+                result.Notes,
+                result.Problem,
+                repo = AppConfig.UpdateRepo
+            };
+        });
+
         _router.On("invites.get", args => Task.FromResult<object?>(
             InvitesState(showAll: args.TryGetProperty("showAll", out var a) && a.ValueKind == JsonValueKind.True)));
 

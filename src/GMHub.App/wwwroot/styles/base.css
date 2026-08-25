@@ -33,6 +33,13 @@ html, body {
   font-family: var(--mono); font-size: 11px; color: var(--faint);
 }
 #status-bar .ok { color: var(--ok); }
+/* Shown only when a newer release exists, so it is never part of the normal furniture. */
+button#update-notice {
+  margin-left: 12px; padding: 0 7px; font-size: 10.5px; font-family: inherit;
+  background: #1b2740; border: 1px solid #35507f; border-radius: 3px; color: #bcd0f5;
+}
+button#update-notice:hover { background: #22335a; }
+button#update-notice[hidden] { display: none; }
 #status-bar .error { color: var(--crit); }
 
 #main-nav {
