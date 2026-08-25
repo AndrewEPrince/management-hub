@@ -206,6 +206,16 @@ function shortlistRow(entry, rank, total, rosterFull) {
  */
 function unplacedRow(entry, rankedCount) {
   const slots = rankedCount + 1;
+  const last = slots;   // one past the current bottom of the ranked list
+
+  // The dropdown opens on a placeholder rather than on "1", so that choosing any number is a
+  // real change. Without it the first option was already selected, and a select whose value
+  // never changes fires no change event — so with nothing yet ranked, where "1" is the only
+  // option, a player could not be placed at all.
+  const positions = [`<option value="" selected>…</option>`]
+    .concat(Array.from({ length: slots }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`))
+    .join("");
+
   return `
     <li class="pl-row cand unplaced-row" data-entry="${entry.entryId}">
       <span class="pl-rank none">–</span>
@@ -214,11 +224,10 @@ function unplacedRow(entry, rankedCount) {
         <textarea class="pl-notes" rows="1" placeholder="notes…" data-entry="${entry.entryId}">${escapeHtml(entry.notes ?? "")}</textarea>
       </div>
       <div class="pl-ctl place-ctl">
-        <label class="place-lbl">place at
-          <select class="place-at" data-entry="${entry.entryId}">
-            ${Array.from({ length: slots }, (_, i) => i + 1).map((n) =>
-              `<option value="${n}">${n}</option>`).join("")}
-          </select>
+        <button class="promote" data-act="place-last" data-entry="${entry.entryId}" data-rank="${last}"
+                title="Put on the shortlist at ${last}${rankedCount ? " (the bottom)" : ""}">↑ place</button>
+        <label class="place-lbl">at
+          <select class="place-at" data-entry="${entry.entryId}">${positions}</select>
         </label>
         <button data-act="remove" data-entry="${entry.entryId}" title="Remove from shortlist entirely">×</button>
       </div>
@@ -362,6 +371,12 @@ function wire() {
       if (act === "unplace") await call("roster.unplace", { entryId });
       if (act === "remove") await call("shortlist.remove", { entryId });
 
+      // Straight onto the bottom of the shortlist. The dropdown beside it is for putting
+      // someone at a particular position; this is the common case of "yes, keep them, in the
+      // order I'm working through these".
+      if (act === "place-last")
+        await call("shortlist.place", { entryId, rank: Number(btn.dataset.rank) });
+
       // Reorder is relative to the whole ranked list, so use the absolute index there
       // rather than the candidate-only position shown in the UI.
       if (act === "top" || act === "up" || act === "down") {
@@ -378,6 +393,7 @@ function wire() {
   // and then having to press something else is the step people forget.
   host.querySelectorAll(".place-at").forEach((sel) => {
     sel.addEventListener("change", async () => {
+      if (!sel.value) return;   // back on the placeholder — nothing chosen
       await call("shortlist.place", {
         entryId: Number(sel.dataset.entry), rank: Number(sel.value),
       });

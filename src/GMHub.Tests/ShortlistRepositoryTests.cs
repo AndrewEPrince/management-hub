@@ -73,6 +73,74 @@ public class ShortlistRepositoryTests : IDisposable
         Assert.Equal([1, 2, 3], after.Select(e => e.Rank));
     }
 
+    /// <summary>
+    /// The very first placement, into an empty ranking.
+    ///
+    /// This is the case the Roster Planner made impossible to reach: the position picker was a
+    /// dropdown whose only option, with nothing yet ranked, was "1" — and an already-selected
+    /// option fires no change event, so nothing was ever sent. The repository was always fine,
+    /// which is exactly why no test here caught it; this one pins the boundary the view has to
+    /// be able to reach.
+    /// </summary>
+    [Fact]
+    public void Place_TheFirstEntryIntoAnEmptyRanking_Works()
+    {
+        ShortlistRepository.Add(_db, Franchise, TierId, "RSC1", "First one", placed: false);
+
+        var queued = ShortlistRepository.List(_db, Franchise, TierId, null).Single();
+        Assert.Equal(0, queued.Placed);
+
+        ShortlistRepository.Place(_db, queued.EntryId, 1);
+
+        var after = Assert.Single(ShortlistRepository.List(_db, Franchise, TierId, null));
+        Assert.Equal(1, after.Placed);
+        Assert.Equal(1, after.Rank);
+    }
+
+    /// <summary>
+    /// Placing "at the bottom" is one past the current last rank — the rank the planner's
+    /// one-click place button sends.
+    /// </summary>
+    [Fact]
+    public void Place_OnePastTheLastRank_PutsThemAtTheBottom()
+    {
+        ShortlistRepository.Add(_db, Franchise, TierId, "RSC1", "A", placed: true);
+        ShortlistRepository.Add(_db, Franchise, TierId, "RSC2", "B", placed: true);
+        ShortlistRepository.Add(_db, Franchise, TierId, "RSC3", "Newest", placed: false);
+
+        var queued = ShortlistRepository.List(_db, Franchise, TierId, null).Single(e => e.Placed == 0);
+        ShortlistRepository.Place(_db, queued.EntryId, 3);   // two ranked, so the bottom is 3
+
+        var after = ShortlistRepository.List(_db, Franchise, TierId, null);
+        Assert.Equal(["A", "B", "Newest"], after.Select(e => e.PlayerName));
+        Assert.Equal([1, 2, 3], after.Select(e => e.Rank));
+        Assert.All(after, e => Assert.Equal(1, e.Placed));
+    }
+
+    /// <summary>
+    /// Working through the queue one at a time, each onto the bottom — the ordinary way the
+    /// "not placed" section gets emptied. Every one of them must end up ranked, in order.
+    /// </summary>
+    [Fact]
+    public void PlacingTheWholeQueue_OneAtATime_EmptiesIt()
+    {
+        foreach (var (id, name) in new[] { ("RSC1", "A"), ("RSC2", "B"), ("RSC3", "C") })
+            ShortlistRepository.Add(_db, Franchise, TierId, id, name, placed: false);
+
+        for (var i = 0; i < 3; i++)
+        {
+            var queue = ShortlistRepository.List(_db, Franchise, TierId, null)
+                .Where(e => e.Placed == 0).ToList();
+            var ranked = ShortlistRepository.List(_db, Franchise, TierId, null).Count(e => e.Placed == 1);
+            ShortlistRepository.Place(_db, queue[0].EntryId, ranked + 1);
+        }
+
+        var after = ShortlistRepository.List(_db, Franchise, TierId, null);
+        Assert.All(after, e => Assert.Equal(1, e.Placed));
+        Assert.Equal(["A", "B", "C"], after.Select(e => e.PlayerName));
+        Assert.Equal([1, 2, 3], after.Select(e => e.Rank));
+    }
+
     [Fact]
     public void Unplace_SendsAnEntryBackToTheQueueWithoutLosingIt()
     {
