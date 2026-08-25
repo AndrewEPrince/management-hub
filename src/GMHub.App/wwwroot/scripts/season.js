@@ -17,6 +17,13 @@ let selected = null;      // { tier, team }
 let matches = null;
 let loadingMatches = false;
 
+// The published fixture list, which is a different thing from the match log above: it covers
+// match days nobody has played yet, and it belongs to the CURRENT season even when the standings
+// on screen are last season's.
+let fixtures = null;
+let fixtureSeason = null;
+let today = null;
+
 /**
  * Also the post-sync refresh. Re-entering keeps the season and tier you were on rather than
  * snapping back to the newest — a sync landing while you read S24 shouldn't move you.
@@ -114,16 +121,34 @@ function tierPicker() {
   </select>`;
 }
 
+/**
+ * Whether this season has been played yet. Before it has, there are no records to show — the
+ * team list comes from the Contracts sheet and the columns that need results stay empty.
+ */
+function started() {
+  return data.hasStandings !== false;
+}
+
+/** A line saying why the record columns are blank, rather than leaving them unexplained. */
+function notStartedNote() {
+  return `<p class="hint quiet">${escapeHtml(data.season)} hasn't been played yet — teams and
+    tiers are from the Contracts sheet, and the fixtures are on the right. Records fill in once
+    the regular season starts.</p>`;
+}
+
 /** The whole tier, ranked. */
 function leagueTable(rows) {
   if (!rows.length) return `<p class="hint">Nothing for this season.</p>`;
+
+  const live = started();
   return `
+    ${live ? "" : notStartedNote()}
     <div class="sn-tbl league">
       <div class="h r">#</div><div class="h">Team</div><div class="h">Franchise</div>
       <div class="h r">W–L</div><div class="h r">Win%</div>
       ${rows.map((r) => `
         <button class="sn-row${cls(r)}" data-tier="${escapeHtml(r.tier ?? "")}" data-team="${escapeHtml(r.team)}">
-          <span class="c r dim">${r.rank}</span>
+          <span class="c r dim">${live ? r.rank : "·"}</span>
           <span class="c tm">${escapeHtml(r.team)}${r.isMine ? ` <i class="sn-star">★</i>` : ""}</span>
           <span class="c dim ell">${escapeHtml(r.franchise ?? "—")}</span>
           <span class="c r wl">${record(r)}</span>
@@ -138,23 +163,27 @@ function mineTable(rows) {
     return `<p class="hint">Set your franchise in <strong>Settings</strong> to use this view.</p>`;
   if (!rows.length) return `<p class="hint">No teams for ${escapeHtml(data.season)}.</p>`;
 
+  const live = started();
   const w = rows.reduce((n, r) => n + (r.wins ?? 0), 0);
   const l = rows.reduce((n, r) => n + (r.losses ?? 0), 0);
 
   return `
+    ${live ? "" : notStartedNote()}
     <div class="sn-tbl mine">
       <div class="h">Tier</div><div class="h">Team</div>
-      <div class="h r">W–L</div><div class="h r">Win%</div><div class="h r">Rank</div>
+      <div class="h r">W–L</div><div class="h r">Win%</div><div class="h r">${live ? "Rank" : "Teams"}</div>
       ${rows.map((r) => `
         <button class="sn-row${cls(r)}" data-tier="${escapeHtml(r.tier ?? "")}" data-team="${escapeHtml(r.team)}">
           <span class="c tier">${escapeHtml(r.tier ?? "—")}</span>
           <span class="c tm">${escapeHtml(r.team)}</span>
           <span class="c r wl">${record(r)}</span>
           <span class="c r">${pct(r.winPct)}</span>
-          <span class="c r dim">${r.rank}<span class="of"> of ${r.tierSize}</span></span>
+          <span class="c r dim">${live
+            ? `${r.rank}<span class="of"> of ${r.tierSize}</span>`
+            : `<span class="of">${r.tierSize}</span>`}</span>
         </button>`).join("")}
     </div>
-    <p class="sn-tot">${rows.length} teams · <strong>${w}–${l}</strong> overall</p>`;
+    <p class="sn-tot">${rows.length} teams${live ? ` · <strong>${w}–${l}</strong> overall` : ""}</p>`;
 }
 
 function cls(r) {
@@ -187,12 +216,61 @@ function pane() {
 
   if (loadingMatches) return `${head}<p class="hint">loading…</p>`;
 
+  return `${head}${fixtureList()}${results()}`;
+}
+
+/**
+ * The published schedule for this team: every match day, its date, and who they play.
+ *
+ * Rendered above the results because it answers the question people actually open this tab for —
+ * who is next, and when — whereas the results below are a record of what already happened.
+ */
+function fixtureList() {
+  if (!fixtures?.length) return "";
+
+  // The next match day still to come. Everything before it is greyed; this one is marked.
+  const next = fixtures.find((f) => f.playedOn && today && f.playedOn >= today);
+
+  return `
+    <section class="sn-fx">
+      <h2>${escapeHtml(fixtureSeason ?? "")} schedule
+        <span class="sn-meta">${fixtures.length} match days</span></h2>
+      <div class="sn-fxl">
+        ${fixtures.map((f) => {
+          const past = f.playedOn && today && f.playedOn < today;
+          const isNext = next && f === next;
+          return `
+            <div class="sn-fxr${past ? " past" : ""}${isNext ? " next" : ""}">
+              <span class="md ell">${escapeHtml(f.matchDay)}</span>
+              <span class="opp ell">${escapeHtml(f.opponent)}</span>
+              <span class="dt">${dayLabel(f.playedOn)}</span>
+              ${f.isPreseason ? `<span class="tag">preseason</span>` : `<span class="tag"></span>`}
+            </div>`;
+        }).join("")}
+      </div>
+    </section>`;
+}
+
+/** A date the way a person reads it — "Mon 9 Sep" — rather than an ISO string. */
+function dayLabel(iso) {
+  if (!iso) return "—";
+  const d = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return escapeHtml(iso);
+  return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+}
+
+/** What has actually been played, from the game log. */
+function results() {
+  // A season that hasn't started has no results by definition — that is not a gap to explain,
+  // and the fixture list above is the whole answer.
+  if (!started()) return "";
+
   if (!scheduleAvailable())
-    return `${head}<p class="hint quiet">No schedule for ${escapeHtml(data.season)} — the match log
-      only exists on recent season sheets. Standings above are still complete.</p>`;
+    return `<p class="hint quiet">No match log for ${escapeHtml(data.season)} — it only exists on
+      recent season sheets. Standings above are still complete.</p>`;
 
   if (!matches?.length)
-    return `${head}<p class="hint quiet">No matches recorded for this team.</p>`;
+    return `<p class="hint quiet">No matches recorded for this team.</p>`;
 
   const g = matches.reduce((a, m) => a + (m.goalsFor ?? 0), 0);
   const ga = matches.reduce((a, m) => a + (m.goalsAgainst ?? 0), 0);
@@ -200,18 +278,20 @@ function pane() {
   const l = matches.reduce((a, m) => a + m.losses, 0);
 
   return `
-    ${head}
-    <div class="sn-sched">
-      ${matches.map((m) => `
-        <div class="sn-m">
-          <span class="mno">M${m.matchNumber}</span>
-          <span class="opp ell">${escapeHtml(m.opponent)}</span>
-          <span class="ofr ell">${escapeHtml(m.opponentFranchise ?? "")}</span>
-          <span class="res ${m.wins > m.losses ? "w" : m.wins < m.losses ? "l" : "d"}">${m.wins}–${m.losses}</span>
-          <span class="gls">${m.goalsFor ?? "—"} / ${m.goalsAgainst ?? "—"}</span>
-        </div>`).join("")}
-    </div>
-    <p class="sn-tot">${matches.length} matches · <strong>${w}–${l}</strong> games · goals <strong>${g} / ${ga}</strong></p>`;
+    <section class="sn-res">
+      ${fixtures?.length ? `<h2>${escapeHtml(data.season)} results</h2>` : ""}
+      <div class="sn-sched">
+        ${matches.map((m) => `
+          <div class="sn-m">
+            <span class="mno">M${m.matchNumber}</span>
+            <span class="opp ell">${escapeHtml(m.opponent)}</span>
+            <span class="ofr ell">${escapeHtml(m.opponentFranchise ?? "")}</span>
+            <span class="res ${m.wins > m.losses ? "w" : m.wins < m.losses ? "l" : "d"}">${m.wins}–${m.losses}</span>
+            <span class="gls">${m.goalsFor ?? "—"} / ${m.goalsAgainst ?? "—"}</span>
+          </div>`).join("")}
+      </div>
+      <p class="sn-tot">${matches.length} matches · <strong>${w}–${l}</strong> games · goals <strong>${g} / ${ga}</strong></p>
+    </section>`;
 }
 
 // ---- wiring ----
@@ -252,16 +332,22 @@ function renderPane() {
 }
 
 async function loadMatches() {
-  if (!selected || !scheduleAvailable()) { renderPane(); return; }
+  if (!selected) { renderPane(); return; }
   loadingMatches = true;
   renderPane();
   try {
     const res = await call("season.schedule", {
       season: data.season, tier: selected.tier, team: selected.team
     });
+    // Results only exist for seasons with a game log; fixtures are asked for regardless, since
+    // a season with no results yet is exactly when the fixture list matters most.
     matches = res.matches ?? [];
+    fixtures = res.fixtures ?? [];
+    fixtureSeason = res.fixtureSeason ?? null;
+    today = res.today ?? null;
   } catch {
     matches = [];
+    fixtures = [];
   }
   loadingMatches = false;
   renderPane();

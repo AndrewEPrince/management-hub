@@ -42,4 +42,23 @@ public sealed class FakeSheetsClient : ISheetsClient
 
     public Task<string?> GetTitleAsync(string spreadsheetId, CancellationToken ct = default)
         => Task.FromResult(_titles.TryGetValue(spreadsheetId, out var title) ? title : null);
+
+    private readonly Dictionary<string, IReadOnlyList<string>> _tabs = new();
+
+    public FakeSheetsClient WithTabs(string spreadsheetId, params string[] tabs)
+    {
+        _tabs[spreadsheetId] = tabs;
+        return this;
+    }
+
+    /// <summary>
+    /// Empty for a spreadsheet no test registered tabs for. A sync step that lists tabs then reads
+    /// each one must cope with a sheet that has none, and returning empty exercises that rather
+    /// than throwing a test-only exception that hides it.
+    /// </summary>
+    public Task<IReadOnlyList<string>> GetTabNamesAsync(string spreadsheetId, CancellationToken ct = default)
+    {
+        Reads.Add(spreadsheetId);
+        return Task.FromResult(_tabs.TryGetValue(spreadsheetId, out var tabs) ? tabs : []);
+    }
 }

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Reflection;
 using System.Text.Json;
+using GMHub.Core.Domain;
 using GMHub.Data.Repositories;
 using GMHub.Sync;
 using Microsoft.Data.Sqlite;
@@ -12,10 +13,12 @@ public static class AppConfig
     private static readonly string AppDataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GMHub");
 
-    public static string DbPath => Path.Combine(AppDataDir, "gmhub.db");
+    public static string DbPath => Path.Combine(AppDataDir, PackageInstaller.DatabaseFileName);
     public static string ConnectionString => $"Data Source={DbPath}";
 
-    public const string SeedDbFileName = "seed.db";
+    // Taken from PackageInstaller so the updater's protected-file list and the names the app
+    // actually uses cannot drift apart — see the remarks there.
+    public const string SeedDbFileName = PackageInstaller.SeedDbFileName;
 
     /// <summary>
     /// A seed database shipped next to the executable becomes this user's starting database,
@@ -36,7 +39,7 @@ public static class AppConfig
         catch (UnauthorizedAccessException) { /* ditto */ }
     }
 
-    public const string ServiceAccountFileName = "service-account.json";
+    public const string ServiceAccountFileName = PackageInstaller.ServiceAccountFileName;
     public static string ServiceAccountKeyPath => Path.Combine(AppDataDir, ServiceAccountFileName);
     public static bool HasServiceAccountKey => File.Exists(ServiceAccountKeyPath);
 
@@ -112,12 +115,44 @@ public static class AppConfig
         }
     }
 
-    public const string CurrentSeason = "S27";
+    /// <summary>
+    /// Only the starting point for a brand-new install that has never synced. The real answer is
+    /// discovered from the league's own sheet titles on every sync and stored in the database —
+    /// see <see cref="CurrentSeason"/>. Editing this by hand is not how the season advances.
+    /// </summary>
+    public const string FallbackSeason = "S27";
 
-    /// <summary>Future picks are always traded for the season after this one — the trade text
-    /// names it ("dyl's S28 2nd Round Elite").</summary>
-    public static string NextSeason =>
-        $"S{int.Parse(CurrentSeason.TrimStart('S')) + 1}";
+    /// <summary>
+    /// The season the league is currently in, as the last sync read it from the sheets themselves
+    /// ("S27 RSC 3s Contracts"). Falls back to <see cref="FallbackSeason"/> only before the first
+    /// sync has run.
+    ///
+    /// This is deliberately not a constant. A hardcoded season is wrong for however long it takes
+    /// someone to notice and ship a new build, and everything keyed by season — caps, picks,
+    /// futures, fixtures — is wrong with it.
+    /// </summary>
+    public static string CurrentSeason
+    {
+        get
+        {
+            try
+            {
+                using var connection = new SqliteConnection(ConnectionString);
+                connection.Open();
+                return SettingsRepository.Get(connection, SyncOrchestrator.CurrentSeasonKey)
+                    ?? FallbackSeason;
+            }
+            catch { return FallbackSeason; }   // no database yet: first launch
+        }
+    }
+
+    /// <summary>The same answer, on a connection the caller already has open.</summary>
+    public static string SeasonOn(SqliteConnection connection)
+        => SettingsRepository.Get(connection, SyncOrchestrator.CurrentSeasonKey) ?? FallbackSeason;
+
+    // Future picks are always traded for the season after this one — the trade text names it
+    // ("dyl's S28 2nd Round Elite"). Callers use SeasonNumber.Next(SeasonOn(connection)) on the
+    // connection they already hold, rather than a helper here that would open a second one.
 
     /// <summary>Players per team in this league.</summary>
     public const int RosterSlots = 4;
@@ -170,6 +205,8 @@ public static class AppConfig
             "Its \"Draft Board Data\" tab — the only place a pick number is tied to the player taken with it. Drives the round/pick shown on invitations"),
         ["sheet_draftboard"] = ("Draft Board", "1kJqeH1aDhLuMdFuXpwu6Fov8a1bP866om0AvwT4Kys0",
             "Picks tab — this season's draft pick inventory"),
+        ["sheet_schedule"] = ("Season schedule", "1mRgNZRJICzcV_HBEPnrSoTymhUm9_qoxjHehVW9kJoc",
+            "One tab per tier — every match day's fixtures and dates. Replace this each season with the new schedule sheet"),
         ["sheet_members"] = ("Member registry", "135E24RWpTJqBdFqwoD4dOU0O_hb0KALtsv_gBVBYNlo",
             "Members tab — RSC ID to Discord ID, so trade messages ping the players involved"),
         ["sheet_futures"] = ("Futures log (next season)", "1XWIKNL1HjZspeU5wWGiqHMKJoMlB0Rg4rqc5xla1jQY",
@@ -224,10 +261,13 @@ public static class AppConfig
             TierMakerSpreadsheetId: Get("sheet_tiermaker"),
             RpvSpreadsheetId: Get("sheet_rpv"),
             DraftBoardSpreadsheetId: Get("sheet_draftboard"),
-            Season: CurrentSeason)
+            // The starting point for the run; the sync re-reads it from the sheet titles and
+            // corrects itself, so this only matters before the first sync.
+            Season: SeasonOn(connection))
         {
             SbvFolderId = Get("sheet_sbv_folder"),
             RpvFolderId = Get("sheet_rpv_folder"),
+            ScheduleSpreadsheetId = Get("sheet_schedule"),
             FuturesSpreadsheetId = Get("sheet_futures"),
             MembersSpreadsheetId = Get("sheet_members"),
             TierMakerOutdated = TierMakerOutdated(connection)

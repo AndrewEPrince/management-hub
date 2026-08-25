@@ -34,6 +34,10 @@ public partial class MainWindow : Window
         // Both run before anything reads them: files shipped alongside the exe become this
         // user's key and starting database. The seed must land before migrations, so an older
         // seed gets upgraded rather than used as-is.
+        // Before anything else: clear the executable an earlier update retired. It can only be
+        // deleted once it is no longer running, which means the launch after the update.
+        Updater.CleanUpPreviousUpdate();
+
         AppConfig.AdoptKeyBesideExecutable();
         AppConfig.AdoptSeedDbIfNoDatabaseYet();
         DbInitializer.Initialize(AppConfig.ConnectionString);
@@ -229,7 +233,10 @@ public partial class MainWindow : Window
         _router.On("ping", _ => Task.FromResult<object?>(new
         {
             reply = "pong",
-            servedAtUtc = DateTime.UtcNow.ToString("O")
+            servedAtUtc = DateTime.UtcNow.ToString("O"),
+            // Carried on the call the page already makes at startup, so the version appears
+            // without a second round-trip.
+            version = AppConfig.CurrentVersion
         }));
 
         // Goes through the same scheduler as the timer, so pressing the button during a
@@ -291,7 +298,7 @@ public partial class MainWindow : Window
                 // How MANY picks this franchise holds per round in this tier. The count
                 // matters, not just presence: two round-1 keepers cannot both be retained
                 // on a single round-1 pick.
-                ownedRoundCounts = DraftPickRepository.OwnedInTier(connection, franchise, tierId, AppConfig.CurrentSeason)
+                ownedRoundCounts = DraftPickRepository.OwnedInTier(connection, franchise, tierId, AppConfig.SeasonOn(connection))
                     .GroupBy(p => p.Round)
                     .OrderBy(g => g.Key)
                     .ToDictionary(g => g.Key.ToString(), g => g.Count()),
@@ -478,9 +485,9 @@ public partial class MainWindow : Window
 
             return Task.FromResult<object?>(new
             {
-                sides = TradeInventoryRepository.ForTrade(connection, mine, theirs!, AppConfig.CurrentSeason),
+                sides = TradeInventoryRepository.ForTrade(connection, mine, theirs!, AppConfig.SeasonOn(connection)),
                 tiers,
-                nextSeason = AppConfig.NextSeason
+                nextSeason = SeasonNumber.Next(AppConfig.SeasonOn(connection))
             });
         });
 
@@ -708,8 +715,33 @@ public partial class MainWindow : Window
                 result.Url,
                 result.Notes,
                 result.Problem,
+                result.DownloadUrl,
+                result.AssetName,
                 repo = AppConfig.UpdateRepo
             };
+        });
+
+        _router.On("updates.apply", async args =>
+        {
+            var check = await UpdateChecker.CheckAsync(AppConfig.UpdateRepo, AppConfig.CurrentVersion);
+            if (!check.Available || string.IsNullOrWhiteSpace(check.DownloadUrl))
+                return new { ok = false, problem = "Nothing to install." };
+
+            var progress = new Progress<string>(s => PushEvent("updates.progress", new { stage = s }));
+            var applied = await Updater.DownloadAndApplyAsync(check.DownloadUrl!, progress);
+
+            if (applied.Ok)
+            {
+                // Restart on the UI thread once the page has been told, so the notice can change
+                // to "restarting" rather than the window simply vanishing mid-click.
+                _ = Dispatcher.InvokeAsync(async () =>
+                {
+                    await Task.Delay(600);
+                    Updater.RestartIntoNewBuild();
+                });
+            }
+
+            return new { ok = applied.Ok, problem = applied.Problem, version = check.Latest };
         });
 
         _router.On("invites.get", args => Task.FromResult<object?>(
@@ -1050,21 +1082,41 @@ public partial class MainWindow : Window
             connection.Open();
             var own = SettingsRepository.Get(connection, "own_franchise_name");
 
-            var seasons = StandingsRepository.Seasons(connection);
+            var played = StandingsRepository.Seasons(connection);
+            var current = AppConfig.SeasonOn(connection);
+
+            // The current season belongs in the list even with no standings yet. It has a team
+            // list and a fixture list from the moment the league publishes them, and those are
+            // exactly what a GM wants during preseason — results only arrive weeks later.
+            var seasons = played.Contains(current, StringComparer.OrdinalIgnoreCase)
+                ? played
+                : [current, .. played];
+
             if (seasons.Count == 0)
                 return Task.FromResult<object?>(new { seasons = Array.Empty<string>(), ownFranchise = own });
 
-            // No season asked for means the newest held — the view follows the league forward
-            // on its own as soon as a new season's sheet appears.
+            // No season asked for means the current one — the view follows the league forward on
+            // its own, rather than sitting on the last season that happens to have results.
             var season = args.TryGetProperty("season", out var s) && s.ValueKind == JsonValueKind.String
                 ? s.GetString()! : seasons[0];
             if (!seasons.Contains(season, StringComparer.OrdinalIgnoreCase)) season = seasons[0];
 
+            // Has this season actually been played? Everything below turns on it: with standings
+            // the teams and their records come from the results, and without them the team list
+            // comes from the Contracts sheet, which is the only place that knows the CURRENT
+            // tiering. Reading teams from last season's standings is what showed every team one
+            // tier low and hid the one promoted into the new tier.
+            var hasStandings = played.Contains(season, StringComparer.OrdinalIgnoreCase);
+
             var mine = string.IsNullOrWhiteSpace(own)
                 ? []
-                : StandingsRepository.Franchise(connection, season, own!);
+                : hasStandings
+                    ? StandingsRepository.Franchise(connection, season, own!)
+                    : StandingsRepository.FranchiseTeams(connection, season, own!);
 
-            var tiers = StandingsRepository.Tiers(connection, season);
+            var tiers = hasStandings
+                ? StandingsRepository.Tiers(connection, season)
+                : StandingsRepository.CurrentTiers(connection);
 
             // A tier must always be chosen: without one the league table returns every tier at
             // once, and since rank restarts per tier the result reads as one table with the
@@ -1074,12 +1126,18 @@ public partial class MainWindow : Window
             if (tier is null || !tiers.Contains(tier, StringComparer.OrdinalIgnoreCase))
                 tier = mine.FirstOrDefault()?.Tier ?? tiers.FirstOrDefault();
 
-            var all = StandingsRepository.Standings(connection, season, own, tier);
+            var all = hasStandings
+                ? StandingsRepository.Standings(connection, season, own, tier)
+                : StandingsRepository.CurrentTierTeams(connection, season, own, tier);
 
             return Task.FromResult<object?>(new
             {
                 seasons,
                 season,
+                currentSeason = current,
+                // Lets the view say "not started yet" rather than rendering a table of blank
+                // records and leaving someone to wonder whether the sync is broken.
+                hasStandings,
                 ownFranchise = own,
                 tiers,
                 tier,
@@ -1093,13 +1151,29 @@ public partial class MainWindow : Window
         {
             using var connection = new SqliteConnection(AppConfig.ConnectionString);
             connection.Open();
+
+            var team = args.GetProperty("team").GetString() ?? "";
+
+            // Fixtures come from the CURRENT season's schedule sheet, which is not necessarily the
+            // season whose standings are on screen — during preseason the newest played season is
+            // last year's while the fixture list is already this year's. Answering from the newest
+            // fixture season held, rather than the selected one, is what lets a GM look at last
+            // season's table and still see who they play next.
+            var fixtureSeason = SeasonFixtureRepository.Seasons(connection).FirstOrDefault();
+            var fixtures = fixtureSeason is null
+                ? []
+                : SeasonFixtureRepository.ForTeam(connection, fixtureSeason, team);
+
             return Task.FromResult<object?>(new
             {
                 matches = StandingsRepository.Schedule(
                     connection,
                     args.GetProperty("season").GetString() ?? "",
                     args.GetProperty("tier").GetString() ?? "",
-                    args.GetProperty("team").GetString() ?? "")
+                    team),
+                fixtureSeason,
+                fixtures,
+                today = DateTime.Now.ToString("yyyy-MM-dd")
             });
         });
 
@@ -1155,7 +1229,7 @@ public partial class MainWindow : Window
             var franchise = SettingsRepository.Get(connection, "own_franchise_name")
                 ?? throw new InvalidOperationException("No franchise selected in Settings.");
 
-            var picks = TradeInventoryRepository.ForFranchise(connection, franchise, AppConfig.CurrentSeason);
+            var picks = TradeInventoryRepository.ForFranchise(connection, franchise, AppConfig.SeasonOn(connection));
 
             var players = connection.Query(
                 """
@@ -1178,7 +1252,7 @@ public partial class MainWindow : Window
             // Only lanes and picks matter here; the board's own entries come from board.get.
             return Task.FromResult<object?>(new
             {
-                nextSeason = AppConfig.NextSeason,
+                nextSeason = SeasonNumber.Next(AppConfig.SeasonOn(connection)),
                 picks,
                 players
             });

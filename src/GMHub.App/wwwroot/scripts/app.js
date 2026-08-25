@@ -13,10 +13,14 @@ import { checkForUpdate } from "./updates.js";
 import { loadInvitesView } from "./invites.js";
 
 const statusEl = document.getElementById("bridge-status");
+const versionEl = document.getElementById("app-version");
 
 async function checkBridge() {
   try {
-    const { reply, servedAtUtc } = await call("ping");
+    const { reply, servedAtUtc, version } = await call("ping");
+    // The version comes from the assembly, so a debug build genuinely reports 0.0.0 rather
+    // than a hand-typed number that would drift from what was actually released.
+    versionEl.textContent = version ? `v${version}` : "";
     statusEl.textContent = `bridge connected — ${reply} @ ${servedAtUtc}`;
     statusEl.classList.add("ok");
   } catch (err) {

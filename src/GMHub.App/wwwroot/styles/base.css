@@ -681,6 +681,13 @@ button.tc.sel-keeper::after { content: " !"; font-weight: 700; }
 /* sync state in the status bar, beside the bridge line */
 #status-bar { display: flex; gap: 14px; align-items: baseline; }
 #sync-status { color: var(--dim); }
+/* The build's own version, first thing on the bar — the question every bug report starts with.
+   Boxed so it reads as a label rather than running into the bridge line beside it. */
+#app-version {
+  color: var(--dim); padding: 1px 6px; border: 1px solid var(--line);
+  border-radius: 3px; letter-spacing: 0.02em;
+}
+#app-version:empty { display: none; }
 /* ================= TRADE BOARD ================= */
 /* Columns are intent, not tier — the tier rides along as a tag on each card. */
 #view-board { padding: 18px 20px 40px; }
@@ -1514,6 +1521,35 @@ button.ty-v:hover { color: var(--text); }
 
 .sn-tot { margin: 9px 0 0; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .sn-tot strong { color: var(--text); }
+
+/* The published fixture list. Sits above the results, because "who's next" is the question
+   this tab gets opened for; the results below are the record of what already happened. */
+.sn-fx { margin-bottom: 18px; }
+.sn-fx h2, .sn-res h2 {
+  font-family: var(--serif); font-weight: 500; font-size: 14px; margin: 0 0 7px;
+  display: flex; align-items: baseline; gap: 8px;
+}
+.sn-res { margin-top: 4px; }
+
+.sn-fxl { display: grid; font-variant-numeric: tabular-nums; }
+.sn-fxr {
+  display: grid; grid-template-columns: minmax(0,0.9fr) minmax(0,1.2fr) 96px 62px;
+  gap: 8px; align-items: baseline; padding: 4px 0;
+  border-bottom: 1px solid var(--line-soft); font-size: 12.5px;
+}
+.sn-fxr .md { color: var(--dim); font-size: 11.5px; }
+.sn-fxr .dt { color: var(--dim); font-size: 11.5px; text-align: right; }
+.sn-fxr .tag { font-size: 10px; color: var(--faint); text-align: right; }
+
+/* Played match days recede so the eye lands on what is still to come. */
+.sn-fxr.past { opacity: 0.45; }
+/* The next one up — the single most useful line on the page, so it gets the accent. */
+.sn-fxr.next {
+  background: var(--raise, rgba(255,255,255,0.03));
+  box-shadow: inset 2px 0 0 var(--accent);
+  padding-left: 7px; margin-left: -7px;
+}
+.sn-fxr.next .md, .sn-fxr.next .dt { color: var(--text); }
 
 @media (max-width: 900px) {
   .sn-split { grid-template-columns: 1fr; }

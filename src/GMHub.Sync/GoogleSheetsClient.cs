@@ -21,4 +21,19 @@ public sealed class GoogleSheetsClient(SheetsService service) : ISheetsClient
         var response = await request.ExecuteAsync(ct).ConfigureAwait(false);
         return response.Properties?.Title;
     }
+
+    public async Task<IReadOnlyList<string>> GetTabNamesAsync(string spreadsheetId, CancellationToken ct = default)
+    {
+        var request = service.Spreadsheets.Get(spreadsheetId);
+        // Names only — the grid itself is fetched per tab afterwards, and asking for it here
+        // would pull the whole spreadsheet down twice.
+        request.Fields = "sheets.properties.title";
+        var response = await request.ExecuteAsync(ct).ConfigureAwait(false);
+
+        return (response.Sheets ?? [])
+            .Select(s => s.Properties?.Title)
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => t!)
+            .ToList();
+    }
 }

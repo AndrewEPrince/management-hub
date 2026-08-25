@@ -286,6 +286,62 @@ public static class StandingsRepository
             ORDER BY COALESCE(tier_id, 99), rn;
             """, new { season, franchise }).ToList();
 
+    /// <summary>
+    /// A franchise's teams as they are RIGHT NOW, from the Contracts sheet rather than from
+    /// standings.
+    ///
+    /// Standings only exist once a season has been played, so during preseason the newest
+    /// standings are last season's — and reading a franchise's teams from them shows last
+    /// season's tiers. That is not a small discrepancy: when the league adds a tier every team
+    /// shifts up one, so every row is wrong and any team promoted into the new tier is missing
+    /// altogether.
+    ///
+    /// Shaped as <see cref="StandingsView"/> so the view renders it the same way; the record
+    /// fields are simply null, because no games have been played to fill them.
+    /// </summary>
+    public static IReadOnlyList<StandingsView> FranchiseTeams(
+        SqliteConnection connection, string season, string franchise)
+        => connection.Query<StandingsView>(
+            """
+            SELECT @season AS Season, t.name AS Team, ti.name AS Tier, t.tier_id AS TierId,
+                   f.franchise_name AS Franchise, 1 AS IsMine, 0 AS Rank,
+                   (SELECT COUNT(*) FROM teams x WHERE x.tier_id = t.tier_id) AS TierSize
+            FROM teams t
+            JOIN franchises f ON f.franchise_id = t.franchise_id
+            LEFT JOIN tiers ti ON ti.tier_id = t.tier_id
+            WHERE f.franchise_name = @franchise COLLATE NOCASE
+            ORDER BY COALESCE(t.tier_id, 99), t.name;
+            """, new { season, franchise }).ToList();
+
+    /// <summary>Every tier the CURRENT team list covers, in league order.</summary>
+    public static IReadOnlyList<string> CurrentTiers(SqliteConnection connection)
+        => connection.Query<string>(
+            """
+            SELECT ti.name FROM tiers ti
+            WHERE EXISTS (SELECT 1 FROM teams t WHERE t.tier_id = ti.tier_id)
+            ORDER BY ti.rank_order;
+            """).ToList();
+
+    /// <summary>
+    /// A whole tier's teams as they stand now, for a season with no results yet — so the league
+    /// table can still answer "who is in my tier this season".
+    /// </summary>
+    public static IReadOnlyList<StandingsView> CurrentTierTeams(
+        SqliteConnection connection, string season, string? own, string? tier)
+        => connection.Query<StandingsView>(
+            """
+            SELECT @season AS Season, t.name AS Team, ti.name AS Tier, t.tier_id AS TierId,
+                   f.franchise_name AS Franchise,
+                   CASE WHEN f.franchise_name = @own COLLATE NOCASE THEN 1 ELSE 0 END AS IsMine,
+                   0 AS Rank,
+                   (SELECT COUNT(*) FROM teams x WHERE x.tier_id = t.tier_id) AS TierSize
+            FROM teams t
+            JOIN franchises f ON f.franchise_id = t.franchise_id
+            LEFT JOIN tiers ti ON ti.tier_id = t.tier_id
+            WHERE (@tier IS NULL OR ti.name = @tier COLLATE NOCASE)
+            ORDER BY COALESCE(t.tier_id, 99), t.name;
+            """, new { season, own, tier }).ToList();
+
     /// <summary>Which (tier, team) pairs have a schedule at all, so the UI can offer only those.</summary>
     public static IReadOnlyList<string> ScheduleTiers(SqliteConnection connection, string season)
         => connection.Query<string>(

@@ -85,6 +85,14 @@ public sealed record SyncOptions(
     public string FuturesSpreadsheetId { get; init; } = string.Empty;
     public string FuturesLogRange { get; init; } = "A1:K500";
 
+    /// <summary>
+    /// The league's schedule sheet for the current season — one tab per tier, each an opponent
+    /// grid. Its own spreadsheet, replaced wholesale each season, which is why it is configurable
+    /// rather than derived: the ID changes every year and nothing in the other sheets points at it.
+    /// Empty means no fixtures are loaded and the season view shows results only.
+    /// </summary>
+    public string ScheduleSpreadsheetId { get; init; } = string.Empty;
+
     /// <summary>Futures are traded for the season after this one: "S27" -> 28.</summary>
     public int NextSeasonNumber =>
         int.TryParse(Season.TrimStart('S', 's'), out var n) ? n + 1 : 0;
@@ -101,7 +109,10 @@ public sealed record SyncRunResult(
     string? SbvNote = null,
     string? FuturesNote = null,
     string? StandingsNote = null,
-    string? RpvNote = null);
+    string? RpvNote = null,
+    string? FixturesNote = null,
+    /// <summary>The season this run decided it was, read from the sheets' own titles.</summary>
+    string? Season = null);
 
 /// <summary>Which tiers a franchise fields a team in — what earns its guaranteed futures.</summary>
 internal sealed class TeamTier
@@ -139,7 +150,13 @@ public sealed class SyncOrchestrator(
     ISheetsClient sheetsClient, string connectionString, SyncOptions options, IFolderClient? folderClient = null)
 {
     /// <summary>Datasets pulled per run, in order — the denominator for progress reporting.</summary>
-    public const int TotalSteps = 10;
+    public const int TotalSteps = 11;
+
+    /// <summary>
+    /// Where the season discovered from the sheets is stored, so the app reads the same answer the
+    /// last sync arrived at rather than a constant compiled into the build.
+    /// </summary>
+    public const string CurrentSeasonKey = "current_season";
 
     /// <param name="progress">Optional. Reported once when each dataset starts, and again for
     /// each season inside the SBV step.</param>
@@ -155,6 +172,8 @@ public sealed class SyncOrchestrator(
         string? futuresNote = null;
         string? standingsNote = null;
         string? rpvNote = null;
+        string? fixturesNote = null;
+        string? resolvedSeason = null;
         var step = 0;
 
         // Filled in by the season step and reused by the standings step, so the Drive folder is
@@ -182,6 +201,57 @@ public sealed class SyncOrchestrator(
             }
         }
 
+        // WHICH SEASON IS IT? Asked before anything else, because almost every table below is
+        // keyed by season and getting it wrong writes this year's data under last year's name.
+        //
+        // The league names its sheets for the season they belong to, so the sheets are the
+        // authority rather than a constant in the code that has to be remembered every year. The
+        // configured value is only a fallback for the first run, or for a sheet that has been
+        // renamed into something unrecognisable.
+        var season = options.Season;
+        try
+        {
+            var contractsTitle = await sheetsClient.GetTitleAsync(options.ContractsSpreadsheetId, ct);
+            if (SeasonNumber.FromTitle(contractsTitle) is { } discovered)
+            {
+                season = SeasonNumber.Format(discovered);
+                if (!string.Equals(season, options.Season, StringComparison.OrdinalIgnoreCase))
+                    warnings.Add(
+                        $"season: the Contracts sheet is titled \"{contractsTitle}\", so this run is "
+                        + $"treating the current season as {season} (was {options.Season}).");
+            }
+            else
+            {
+                warnings.Add(
+                    $"season: could not read a season from the Contracts sheet's title "
+                    + $"(\"{contractsTitle}\") — staying on {season}.");
+            }
+        }
+        catch (Exception ex)
+        {
+            warnings.Add($"season: could not read the Contracts sheet's title — staying on {season}. ({ex.Message})");
+        }
+
+        // The futures sheet is named for the season its picks are FOR, which is the season after
+        // this one. Disagreement means one of the two sheets is stale, and since futures drive
+        // trade values it is worth saying rather than quietly using both.
+        if (!string.IsNullOrWhiteSpace(options.FuturesSpreadsheetId))
+        {
+            try
+            {
+                var futuresTitle = await sheetsClient.GetTitleAsync(options.FuturesSpreadsheetId, ct);
+                var expected = SeasonNumber.Parse(SeasonNumber.Next(season));
+                if (SeasonNumber.FromTitle(futuresTitle) is { } futuresSeason && futuresSeason != expected)
+                    warnings.Add(
+                        $"season: futures sheet is titled \"{futuresTitle}\" but the current season is "
+                        + $"{season}, so futures were expected for {SeasonNumber.Next(season)}.");
+            }
+            catch { /* the futures step reports its own failures */ }
+        }
+
+        SettingsRepository.Set(connection, CurrentSeasonKey, season);
+        resolvedSeason = season;
+
         // Franchises first: the canonical franchise<->GM mapping other tabs resolve against.
         await TrySync("Franchises", async () =>
         {
@@ -206,7 +276,7 @@ public sealed class SyncOrchestrator(
             {
                 var franchiseId = FranchiseRepository.Upsert(connection, tx, team.FranchiseName);
                 var teamId = TeamRepository.Upsert(connection, tx, franchiseId, team.Tier, team.TeamName);
-                TeamRepository.ReplaceCap(connection, tx, teamId, options.Season, team.TierCap, team.CapRemaining, syncedAt);
+                TeamRepository.ReplaceCap(connection, tx, teamId, season, team.TierCap, team.CapRemaining, syncedAt);
                 // The Teams tab is also where each tier's cap is defined league-wide.
                 TierDefRepository.UpsertCap(connection, tx, team.Tier, team.TierCap, syncedAt);
             }
@@ -321,7 +391,7 @@ public sealed class SyncOrchestrator(
                 return null;
             }
 
-            DraftPickRepository.ReplaceForSeason(connection, tx, options.Season, picks.Select(p => new PickRow(
+            DraftPickRepository.ReplaceForSeason(connection, tx, season, picks.Select(p => new PickRow(
                 (int)p.Tier, p.Round, p.OverallNumber, p.WithinRoundPosition,
                 Resolve(null, p.OriginGm),
                 Resolve(p.OwnerFranchise, p.OwnerGm),
@@ -361,7 +431,7 @@ public sealed class SyncOrchestrator(
             {
                 var grid = await sheetsClient.GetValuesAsync(
                     options.FuturesSpreadsheetId, options.FuturesLogRange, ct);
-                var (transfers, w) = FuturesLogMapper.Parse(grid, options.NextSeasonNumber);
+                var (transfers, w) = FuturesLogMapper.Parse(grid, (SeasonNumber.Parse(season) + 1 ?? 0));
                 warnings.AddRange(w);
 
                 var gmToFranchise = FranchiseRepository.BuildGmNameLookup(connection, tx);
@@ -402,7 +472,7 @@ public sealed class SyncOrchestrator(
 
             // Stored under the CURRENT season, which is how the rest of the app scopes a
             // pick; what they're actually for is next season, and the UI labels them so.
-            DraftPickRepository.ReplaceForSeason(connection, tx, options.Season,
+            DraftPickRepository.ReplaceForSeason(connection, tx, season,
                 owners.Select(kv => new PickRow(
                     kv.Key.Tier, kv.Key.Round, null, null,
                     OriginFranchiseId: kv.Key.Origin,
@@ -876,8 +946,83 @@ public sealed class SyncOrchestrator(
                 : $"standings: no changes ({unchanged} checked, {held} held){schedulePart}";
         });
 
+        // The published fixture list: who plays whom, and when. Separate from the game log above,
+        // which only knows about matches already played.
+        await TrySync("Season Schedule", async () =>
+        {
+            if (string.IsNullOrWhiteSpace(options.ScheduleSpreadsheetId))
+            {
+                fixturesNote = "schedule: no sheet configured";
+                return;
+            }
+
+            // Every tab is tried. Which ones are tier schedules is decided by what they contain,
+            // not by a list here — the league has added a tier before and will again.
+            var tabs = await sheetsClient.GetTabNamesAsync(options.ScheduleSpreadsheetId, ct);
+            var rows = new List<FixtureRow>();
+            var tiersRead = new List<string>();
+
+            foreach (var tab in tabs)
+            {
+                IReadOnlyList<IReadOnlyList<string>> grid;
+                try { grid = await sheetsClient.GetValuesAsync(options.ScheduleSpreadsheetId, $"'{tab}'!A1:AZ200", ct); }
+                catch (Exception ex)
+                {
+                    warnings.Add($"schedule: could not read tab \"{tab}\" — {ex.Message}");
+                    continue;
+                }
+
+                var (fixtures, tabWarnings) = SeasonScheduleMapper.Parse(tab, grid);
+                warnings.AddRange(tabWarnings);
+                if (fixtures.Count == 0) continue;
+
+                tiersRead.Add(tab);
+                rows.AddRange(fixtures.Select(f => new FixtureRow
+                {
+                    Tier = f.Tier,
+                    TierNum = f.TierNum,
+                    Conference = f.Conference,
+                    MatchDay = f.MatchDay,
+                    MatchDayNum = f.MatchDayNum,
+                    IsPreseason = f.IsPreseason,
+                    PlayedOn = f.PlayedOn?.ToString("yyyy-MM-dd"),
+                    Team = f.Team,
+                    Opponent = f.Opponent
+                }));
+            }
+
+            if (rows.Count == 0)
+            {
+                // Loud rather than silent: a configured sheet that yields nothing means the ID is
+                // wrong or the layout changed, and an empty schedule looks identical to "no games
+                // scheduled yet".
+                fixturesNote = "schedule: sheet read but no fixtures found";
+                warnings.Add(
+                    "schedule: the configured sheet produced no fixtures — check the ID in Settings, "
+                    + "or the sheet's layout may have changed.");
+                return;
+            }
+
+            var key = $"fixtures_fp_{season}";
+            var fingerprint = SeasonFixtureRepository.Fingerprint(rows);
+            if (SettingsRepository.Get(connection, key) == fingerprint)
+            {
+                fixturesNote = $"schedule: unchanged ({rows.Count} fixtures, {tiersRead.Count} tiers)";
+                return;
+            }
+
+            using var tx = connection.BeginTransaction();
+            SeasonFixtureRepository.ReplaceSeason(connection, tx, season, rows, syncedAt);
+            tx.Commit();
+            SettingsRepository.Set(connection, key, fingerprint);
+
+            fixturesNote = $"schedule: {rows.Count} fixtures across {tiersRead.Count} tiers";
+        });
+
         RecordSyncRun(connection, tabsSynced, errors, syncedAt);
-        return new SyncRunResult(tabsSynced, warnings, errors, sbvSeason, sbvNote, futuresNote, standingsNote, rpvNote);
+        return new SyncRunResult(
+            tabsSynced, warnings, errors, sbvSeason, sbvNote, futuresNote, standingsNote, rpvNote,
+            fixturesNote, resolvedSeason);
     }
 
     private static void RecordSyncRun(SqliteConnection connection, IReadOnlyList<string> tabsSynced, IReadOnlyList<string> errors, string startedAt)

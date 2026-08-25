@@ -176,7 +176,7 @@ public class SyncOrchestratorTests
             var result = await new SyncOrchestrator(Client(options), cs, options).RunAsync();
 
             Assert.Empty(result.Errors);
-            Assert.Equal(["Franchises", "Teams", "Contracts", "Discord IDs", "Tier Maker", "Draft picks", "Future picks", "SBV seasons", "RPV extras", "Standings"], result.TabsSynced);
+            Assert.Equal(["Franchises", "Teams", "Contracts", "Discord IDs", "Tier Maker", "Draft picks", "Future picks", "SBV seasons", "RPV extras", "Standings", "Season Schedule"], result.TabsSynced);
             Assert.Equal(SyncOrchestrator.TotalSteps, result.TabsSynced.Count);
 
             using var db = new SqliteConnection(cs);

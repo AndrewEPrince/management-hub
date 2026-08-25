@@ -5,8 +5,15 @@ namespace GMHub.Sync;
 
 /// <param name="Available">True only when the release is genuinely NEWER than what is running.</param>
 /// <param name="Notes">The release body, so a tester can see what changed before downloading.</param>
+/// <param name="Url">The release PAGE, for reading about it.</param>
+/// <param name="DownloadUrl">
+/// The .zip asset itself, which is what the updater fetches. Null when a release has no zip
+/// attached — a release exists but there is nothing to install, and offering to install
+/// nothing is worse than saying so.
+/// </param>
 public sealed record UpdateCheck(
-    bool Available, string? Latest, string Current, string? Url, string? Notes, string? Problem);
+    bool Available, string? Latest, string Current, string? Url, string? Notes, string? Problem,
+    string? DownloadUrl = null, string? AssetName = null);
 
 /// <summary>
 /// Asks GitHub whether a newer release has been published.
@@ -61,8 +68,29 @@ public static class UpdateChecker
             var url = root.TryGetProperty("html_url", out var u) ? u.GetString() : null;
             var notes = root.TryGetProperty("body", out var b) ? b.GetString() : null;
 
+            // The first .zip asset. A release can carry several files; only the package is
+            // installable, and picking by extension avoids trying to install a readme.
+            string? download = null, assetName = null;
+            if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var asset in assets.EnumerateArray())
+                {
+                    var name = asset.TryGetProperty("name", out var n) ? n.GetString() : null;
+                    if (name is null || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    // A package bundling the Google key is for named testers, handed over
+                    // directly. It should never be what an auto-update pulls down.
+                    if (name.Contains("WITH-KEY", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    download = asset.TryGetProperty("browser_download_url", out var d) ? d.GetString() : null;
+                    assetName = name;
+                    break;
+                }
+            }
+
             return new UpdateCheck(
-                IsNewer(tag, currentVersion), Normalise(tag), currentVersion, url, notes, null);
+                IsNewer(tag, currentVersion), Normalise(tag), currentVersion, url, notes, null,
+                download, assetName);
         }
         catch (Exception ex)
         {
