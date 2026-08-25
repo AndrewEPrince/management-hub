@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>GM Hub</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&display=swap" />
+  <link rel="stylesheet" href="styles/base.css" />
+</head>
+<body>
+  <div id="app-shell">
+    <div id="status-bar">
+      <span id="bridge-status">connecting…</span>
+      <span id="sync-status"></span>
+    </div>
+    <nav id="main-nav">
+      <button data-view="roster" class="active">Roster Planner</button>
+      <button data-group="offseason">Off Season</button>
+      <button data-view="players">Players</button>
+      <button data-view="season">Season</button>
+      <button data-view="settings">Settings</button>
+    </nav>
+    <nav id="sub-nav" hidden>
+      <button data-view="trade">Trade</button>
+      <button data-view="board">Trade Board</button>
+      <button data-view="tryout">Tryouts</button>
+      <button data-view="draft">Draft</button>
+      <button data-view="invites">Invites</button>
+    </nav>
+    <div id="content">
+      <section id="view-roster" class="view active">
+        <div id="roster-content"></div>
+      </section>
+
+      <section id="view-trade" class="view">
+        <div id="trade-content"></div>
+      </section>
+
+      <section id="view-board" class="view">
+        <div id="board-content"></div>
+      </section>
+
+      <section id="view-players" class="view">
+        <div id="players-content"></div>
+      </section>
+
+      <section id="view-season" class="view">
+        <div id="season-content"></div>
+      </section>
+
+      <section id="view-tryout" class="view">
+        <div id="tryout-content"></div>
+      </section>
+
+      <section id="view-draft" class="view">
+        <div id="draft-content"></div>
+      </section>
+
+      <section id="view-invites" class="view">
+        <div id="invites-content"></div>
+      </section>
+
+      <section id="view-settings" class="view">
+        <h1>Settings</h1>
+
+        <div class="set-block">
+          <h2>Google access</h2>
+          <p class="set-hint">GM Hub reads the league sheets with a shared Google service account. It only ever reads.</p>
+          <div id="cred-state"></div>
+          <button id="cred-pick">Choose key file…</button>
+        </div>
+
+        <div class="set-block">
+          <h2>Sync</h2>
+          <p class="set-hint">Pulls the latest rosters, contracts, keeper rounds, draft picks and SBV seasons from the sheets below.</p>
+          <label class="checkline">
+            <input type="checkbox" id="sync-auto" />
+            <span>Sync automatically</span>
+          </label>
+          <p class="set-hint" id="sync-auto-note"></p>
+          <button id="sync-run">Sync now</button>
+          <div id="sync-progress" hidden>
+            <div class="track"><div class="bar"></div></div>
+            <div class="meta">
+              <span class="step"></span>
+              <span class="pct"></span>
+            </div>
+          </div>
+          <div id="sync-result"></div>
+        </div>
+
+        <div class="set-block">
+          <h2>My franchise</h2>
+          <p class="set-hint">Which franchise the Roster Planner plans for.</p>
+          <select id="franchise-select">
+            <option value="">— run a sync first —</option>
+          </select>
+          <button id="settings-save">Save</button>
+          <div id="settings-result"></div>
+        </div>
+
+        <div class="set-block">
+          <h2>Preseason</h2>
+          <p class="set-hint">While the Tier Maker is being rebuilt for the new season, keeper rounds, tiers and effective MMR come from the Contracts sheet's Count/Keeper tab instead. The Tier Maker isn't read at all when this is on.</p>
+          <label class="checkline">
+            <input type="checkbox" id="tiermaker-outdated" />
+            <span>Tier Maker is outdated — use Contracts · Count/Keeper</span>
+          </label>
+          <div id="flags-result"></div>
+        </div>
+
+        <div class="set-block">
+          <h2>Source sheets</h2>
+          <p class="set-hint">Each dataset comes from its own sheet. Paste a spreadsheet ID to point the app at a different league.</p>
+          <div id="sheet-settings"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <script type="module" src="scripts/app.js"></script>
+</body>
+</html>

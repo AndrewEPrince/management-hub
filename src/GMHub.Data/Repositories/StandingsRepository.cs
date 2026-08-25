@@ -1,0 +1,294 @@
+using Dapper;
+using Microsoft.Data.Sqlite;
+
+namespace GMHub.Data.Repositories;
+
+public sealed record StandingRow(
+    string Team, int? TierId, string? Tier, string? Franchise, string? Conference, string? Division,
+    int? GamesPlayed, int? Wins, int? Losses, double? WinPct, double? Pwe,
+    double? Sbv, double? TeamScore, double? Points,
+    int? Goals, int? Assists, int? Saves, int? Shots, double? ShootingPct,
+    int? GoalsAgainst, int? ShotsAgainst);
+
+public sealed record MatchRow(
+    int? TierId, string Tier, int MatchNumber, string Team, string Opponent,
+    int Games, int Wins, int Losses, int? GoalsFor, int? GoalsAgainst);
+
+public static class StandingsRepository
+{
+    public static void ReplaceStandingsForSeason(
+        SqliteConnection connection, SqliteTransaction transaction, string season,
+        IEnumerable<StandingRow> rows, string syncedAt)
+    {
+        connection.Execute("DELETE FROM standings WHERE season = @season;", new { season }, transaction);
+
+        var seasonNum = SbvRepository.SeasonNumber(season) ?? 0;
+
+        connection.Execute(
+            """
+            INSERT OR REPLACE INTO standings
+                (season, season_num, tier_id, tier, team, franchise, conference, division,
+                 games_played, wins, losses, win_pct, pwe, sbv, team_score, points,
+                 goals, assists, saves, shots, shooting_pct, goals_against, shots_against, synced_at)
+            VALUES
+                (@season, @seasonNum, @TierId, @Tier, @Team, @Franchise, @Conference, @Division,
+                 @GamesPlayed, @Wins, @Losses, @WinPct, @Pwe, @Sbv, @TeamScore, @Points,
+                 @Goals, @Assists, @Saves, @Shots, @ShootingPct, @GoalsAgainst, @ShotsAgainst, @syncedAt);
+            """,
+            rows.Select(r => new
+            {
+                season, seasonNum, r.TierId, r.Tier, r.Team, r.Franchise, r.Conference, r.Division,
+                r.GamesPlayed, r.Wins, r.Losses, r.WinPct, r.Pwe, r.Sbv, r.TeamScore, r.Points,
+                r.Goals, r.Assists, r.Saves, r.Shots, r.ShootingPct, r.GoalsAgainst, r.ShotsAgainst,
+                syncedAt
+            }),
+            transaction);
+    }
+
+    public static void ReplaceScheduleForSeason(
+        SqliteConnection connection, SqliteTransaction transaction, string season,
+        IEnumerable<MatchRow> rows, string syncedAt)
+    {
+        connection.Execute("DELETE FROM schedule_matches WHERE season = @season;", new { season }, transaction);
+
+        var seasonNum = SbvRepository.SeasonNumber(season) ?? 0;
+
+        connection.Execute(
+            """
+            INSERT OR REPLACE INTO schedule_matches
+                (season, season_num, tier_id, tier, match_number, team, opponent,
+                 games, wins, losses, goals_for, goals_against, synced_at)
+            VALUES
+                (@season, @seasonNum, @TierId, @Tier, @MatchNumber, @Team, @Opponent,
+                 @Games, @Wins, @Losses, @GoalsFor, @GoalsAgainst, @syncedAt);
+            """,
+            rows.Select(r => new
+            {
+                season, seasonNum, r.TierId, r.Tier, r.MatchNumber, r.Team, r.Opponent,
+                r.Games, r.Wins, r.Losses, r.GoalsFor, r.GoalsAgainst, syncedAt
+            }),
+            transaction);
+    }
+
+    /// <summary>
+    /// A cheap signature of a season's standings. The newest season has to be re-read every
+    /// sync because it is still gaining games, but most of those reads find nothing new — the
+    /// league plays on a weekly cadence and the sync runs every ten minutes. Comparing this
+    /// against the stored value lets an unchanged season skip the delete-and-reinsert entirely,
+    /// so the table is only rewritten when a result has actually landed.
+    /// </summary>
+    public static string StandingsFingerprint(IEnumerable<StandingRow> rows)
+    {
+        var list = rows as IList<StandingRow> ?? rows.ToList();
+        return string.Join("/",
+            list.Count,
+            list.Sum(r => r.GamesPlayed ?? 0),
+            list.Sum(r => r.Wins ?? 0),
+            list.Sum(r => r.Losses ?? 0),
+            list.Sum(r => r.Goals ?? 0),
+            list.Sum(r => r.Shots ?? 0));
+    }
+
+    public static string ScheduleFingerprint(IEnumerable<MatchRow> rows)
+    {
+        var list = rows as IList<MatchRow> ?? rows.ToList();
+        return string.Join("/",
+            list.Count,
+            list.Sum(r => r.Games),
+            list.Sum(r => r.Wins),
+            list.Sum(r => (long)(r.GoalsFor ?? 0)),
+            list.Max(r => (long?)r.MatchNumber) ?? 0);
+    }
+
+    /// <summary>
+    /// Every season's stored standings signature, so a preseason copy can be recognised.
+    ///
+    /// A new season's sheet starts life as a duplicate of the finished one before it, carrying
+    /// last season's results under this season's name until real games are played. Stored
+    /// blindly, that invents a completed season out of nothing — the app then shows a full
+    /// table of results for a season that has not started.
+    /// </summary>
+    /// <remarks>
+    /// Computed from the stored ROWS, not from the cached signatures in app_settings. Those can
+    /// legitimately be absent — a season loaded before the cache existed, or a cache cleared by
+    /// hand — and a missing entry would silently disable the duplicate check rather than
+    /// failing loudly. The rows are the truth; the cache is only an optimisation.
+    ///
+    /// Must stay in step with <see cref="StandingsFingerprint"/>, including its treatment of
+    /// nulls as zero.
+    /// </remarks>
+    public static IReadOnlyDictionary<string, string> StoredStandingsFingerprints(SqliteConnection connection)
+        => connection.Query(
+            """
+            SELECT season AS Season,
+                   COUNT(*) || '/' ||
+                   SUM(COALESCE(games_played, 0)) || '/' ||
+                   SUM(COALESCE(wins, 0))         || '/' ||
+                   SUM(COALESCE(losses, 0))       || '/' ||
+                   SUM(COALESCE(goals, 0))        || '/' ||
+                   SUM(COALESCE(shots, 0))        AS Fingerprint
+            FROM standings GROUP BY season;
+            """)
+            .ToDictionary(r => (string)r.Season, r => (string)r.Fingerprint,
+                StringComparer.OrdinalIgnoreCase);
+
+    public static void DeleteStandingsSeason(SqliteConnection connection, string season)
+    {
+        using var tx = connection.BeginTransaction();
+        connection.Execute("DELETE FROM standings WHERE season = @season;", new { season }, tx);
+        connection.Execute("DELETE FROM schedule_matches WHERE season = @season;", new { season }, tx);
+        connection.Execute("DELETE FROM app_settings WHERE key IN (@a, @b);",
+            new { a = $"standings_fp_{season}", b = $"schedule_fp_{season}" }, tx);
+        tx.Commit();
+    }
+
+    /// <summary>Seasons already stored, so a sync can skip re-reading finished ones.</summary>
+    public static IReadOnlyList<string> LoadedStandingsSeasons(SqliteConnection connection)
+        => connection.Query<string>(
+            "SELECT DISTINCT season FROM standings ORDER BY season_num DESC;").ToList();
+
+    public static IReadOnlyList<string> LoadedScheduleSeasons(SqliteConnection connection)
+        => connection.Query<string>(
+            "SELECT DISTINCT season FROM schedule_matches ORDER BY season_num DESC;").ToList();
+
+    // ---- read side ----
+
+    public sealed class StandingsView
+    {
+        public string Season { get; set; } = string.Empty;
+        public string Team { get; set; } = string.Empty;
+        public string? Tier { get; set; }
+        public long? TierId { get; set; }
+        public string? Franchise { get; set; }
+        public string? Conference { get; set; }
+        public string? Division { get; set; }
+        public long? GamesPlayed { get; set; }
+        public long? Wins { get; set; }
+        public long? Losses { get; set; }
+        public double? WinPct { get; set; }
+        public double? Sbv { get; set; }
+        public long? Goals { get; set; }
+        public long? GoalsAgainst { get; set; }
+        public double? ShootingPct { get; set; }
+        public long IsMine { get; set; }
+
+        /// <summary>Position within the tier, computed here so the UI never re-derives it.</summary>
+        public long Rank { get; set; }
+
+        /// <summary>How many teams that tier holds, so a rank reads as "15 of 28".</summary>
+        public long TierSize { get; set; }
+    }
+
+    public sealed class ScheduleView
+    {
+        public string Season { get; set; } = string.Empty;
+        public string Tier { get; set; } = string.Empty;
+        public long MatchNumber { get; set; }
+        public string Team { get; set; } = string.Empty;
+        public string Opponent { get; set; } = string.Empty;
+        public long Games { get; set; }
+        public long Wins { get; set; }
+        public long Losses { get; set; }
+        public long? GoalsFor { get; set; }
+        public long? GoalsAgainst { get; set; }
+        public string? OpponentFranchise { get; set; }
+    }
+
+    /// <summary>
+    /// The tiers a season actually holds, in the league's own order. Tiers the app doesn't know
+    /// (older seasons ran "Major" and "Minor") sort last rather than being dropped.
+    /// </summary>
+    public static IReadOnlyList<string> Tiers(SqliteConnection connection, string season)
+        => connection.Query<string>(
+            """
+            SELECT tier FROM standings
+            WHERE season = @season AND tier IS NOT NULL AND tier <> ''
+            GROUP BY tier
+            ORDER BY COALESCE(MIN(tier_id), 99), tier;
+            """, new { season }).ToList();
+
+    public static IReadOnlyList<string> Seasons(SqliteConnection connection)
+        => connection.Query<string>(
+            "SELECT DISTINCT season FROM standings ORDER BY season_num DESC;").ToList();
+
+    /// <summary>
+    /// The standings table for one season. Rank is assigned per tier by win percentage, with
+    /// games played breaking ties — a 4-0 team is not ahead of a 40-2 one on percentage alone.
+    /// </summary>
+    public static IReadOnlyList<StandingsView> Standings(
+        SqliteConnection connection, string season, string? ownFranchise, string? tier = null)
+        => connection.Query<StandingsView>(
+            """
+            SELECT season AS Season, team AS Team, tier AS Tier, tier_id AS TierId,
+                   franchise AS Franchise, conference AS Conference, division AS Division,
+                   games_played AS GamesPlayed, wins AS Wins, losses AS Losses,
+                   win_pct AS WinPct, sbv AS Sbv, goals AS Goals, goals_against AS GoalsAgainst,
+                   shooting_pct AS ShootingPct,
+                   CASE WHEN franchise = @ownFranchise THEN 1 ELSE 0 END AS IsMine,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY tier
+                       ORDER BY win_pct DESC, games_played DESC, wins DESC
+                   ) AS Rank,
+                   COUNT(*) OVER (PARTITION BY tier) AS TierSize
+            FROM standings
+            WHERE season = @season AND (@tier IS NULL OR tier = @tier)
+            ORDER BY COALESCE(tier_id, 99), Rank;
+            """, new { season, ownFranchise, tier }).ToList();
+
+    /// <summary>
+    /// One team's season. Matches are stored from both sides, so this needs no OR-join — the
+    /// rows for a team are already that team's own view of its fixtures.
+    /// </summary>
+    public static IReadOnlyList<ScheduleView> Schedule(
+        SqliteConnection connection, string season, string tier, string team)
+        => connection.Query<ScheduleView>(
+            """
+            SELECT m.season AS Season, m.tier AS Tier, m.match_number AS MatchNumber,
+                   m.team AS Team, m.opponent AS Opponent, m.games AS Games,
+                   m.wins AS Wins, m.losses AS Losses,
+                   m.goals_for AS GoalsFor, m.goals_against AS GoalsAgainst,
+                   s.franchise AS OpponentFranchise
+            FROM schedule_matches m
+            LEFT JOIN standings s
+                   ON s.season = m.season AND s.tier = m.tier AND s.team = m.opponent
+            WHERE m.season = @season AND m.tier = @tier AND m.team = @team
+            ORDER BY m.match_number;
+            """, new { season, tier, team }).ToList();
+
+    /// <summary>
+    /// One franchise's teams across every tier it fields, each with its position in that tier.
+    /// The rank has to be computed over the whole tier and then filtered down to the franchise —
+    /// filtering first would rank each team against only its own franchise and call every one
+    /// of them first.
+    /// </summary>
+    public static IReadOnlyList<StandingsView> Franchise(
+        SqliteConnection connection, string season, string franchise)
+        => connection.Query<StandingsView>(
+            """
+            WITH ranked AS (
+                SELECT season, team, tier, tier_id, franchise, conference, division,
+                       games_played, wins, losses, win_pct, sbv, goals, goals_against, shooting_pct,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY tier ORDER BY win_pct DESC, games_played DESC, wins DESC
+                       ) AS rn,
+                       COUNT(*) OVER (PARTITION BY tier) AS tier_size
+                FROM standings
+                WHERE season = @season
+            )
+            SELECT season AS Season, team AS Team, tier AS Tier, tier_id AS TierId,
+                   franchise AS Franchise, conference AS Conference, division AS Division,
+                   games_played AS GamesPlayed, wins AS Wins, losses AS Losses,
+                   win_pct AS WinPct, sbv AS Sbv, goals AS Goals, goals_against AS GoalsAgainst,
+                   shooting_pct AS ShootingPct,
+                   1 AS IsMine, rn AS Rank, tier_size AS TierSize
+            FROM ranked
+            WHERE franchise = @franchise
+            ORDER BY COALESCE(tier_id, 99), rn;
+            """, new { season, franchise }).ToList();
+
+    /// <summary>Which (tier, team) pairs have a schedule at all, so the UI can offer only those.</summary>
+    public static IReadOnlyList<string> ScheduleTiers(SqliteConnection connection, string season)
+        => connection.Query<string>(
+            "SELECT DISTINCT tier FROM schedule_matches WHERE season = @season ORDER BY tier;",
+            new { season }).ToList();
+}

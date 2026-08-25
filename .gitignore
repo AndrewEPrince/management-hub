@@ -1,0 +1,29 @@
+# Build output
+bin/
+obj/
+
+# Secrets — never commit credentials.
+# The service account can read every league sheet; a commit is forever, even if deleted later.
+*.json.key
+service-account*.json
+client_secret*.json
+credentials.json
+
+# Code-signing private key. Anyone holding this can sign builds as us.
+*.pfx
+*.p12
+*.key
+
+# Release artifacts. These are built, not source — the exe is ~160 MB, and the alpha drop
+# bundles the service-account key and a database. They belong in GitHub Releases, not in git.
+artifacts/
+
+# Local databases, including seeds. Rebuilt with build-alpha.ps1.
+*.db
+*.db-shm
+*.db-wal
+
+# User-specific
+*.user
+.vs/
+.idea/
