@@ -180,7 +180,7 @@ public static class AppConfig
     /// Where releases are published. The update check reads this repo's latest release tag and
     /// compares it with the running build's version.
     /// </summary>
-    public const string UpdateRepo = "AndrewEPrince/gm-hub";
+    public const string UpdateRepo = "AndrewEPrince/management-hub";
 
     /// <summary>The running build's version, from the assembly — never a hand-typed copy.</summary>
     public static string CurrentVersion =>
