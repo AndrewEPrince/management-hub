@@ -162,8 +162,44 @@ public class PlayerProfileRepositoryTests : IDisposable
         var score = profile.Radar.Single(a => a.Key == "score_pg");
 
         Assert.Equal(10, profile.PeerCount);   // the player plus nine peers
-        Assert.Equal(90, score.Percentile);    // beats nine of ten
+        // Beats all nine of the players they are compared against, so 100th — their own row is
+        // not in the denominator. It used to read 90, because the player was counted among the
+        // people they were being ranked against, which capped the best in any tier below 100.
+        Assert.Equal(100, score.Percentile);
         Assert.Equal("S26", profile.RadarSeason);
+    }
+
+    /// <summary>
+    /// Players on the same value are level with each other, not each behind the others. Counting
+    /// only peers strictly below put someone exactly average a few points under 50 — which the
+    /// radar then contradicted by drawing them right on the median line.
+    /// </summary>
+    [Fact]
+    public void PlayersTiedOnAValueRankAtTheMiddleOfThatGroup()
+    {
+        // Five players: two below, three level on 300 (one of them the player being profiled).
+        Season("S26", 26, 40, 300);
+        Season("S26", 26, 40, 300, rscId: "RSC92001");
+        Season("S26", 26, 40, 300, rscId: "RSC92002");
+        Season("S26", 26, 40, 100, rscId: "RSC92003");
+        Season("S26", 26, 40, 200, rscId: "RSC92004");
+
+        var score = PlayerProfileRepository.Load(_db, Me)!.Radar.Single(a => a.Key == "score_pg");
+
+        // Of the four others: two below, two level. (2 + 2/2) / 4 = 75th.
+        Assert.Equal(75, score.Percentile);
+    }
+
+    [Fact]
+    public void APlayerWithNoPeersToCompareAgainstHasNoPercentile()
+    {
+        Season("S26", 26, 40, 400);
+
+        var score = PlayerProfileRepository.Load(_db, Me)!.Radar.Single(a => a.Key == "score_pg");
+
+        // Ranking someone against only themselves says nothing, so the axis is left blank
+        // rather than reporting a confident 0 or 100.
+        Assert.Null(score.Percentile);
     }
 
     [Fact]

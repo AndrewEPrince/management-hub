@@ -342,6 +342,77 @@ public static class StandingsRepository
             ORDER BY COALESCE(t.tier_id, 99), t.name;
             """, new { season, own, tier }).ToList();
 
+    /// <param name="FromRoster">
+    /// True when this player has no stat line for the season — they are on the roster but have
+    /// not played. Their counting stats are genuinely zero rather than unknown.
+    /// </param>
+    public sealed class TeamPlayerRow
+    {
+        public string PlayerName { get; set; } = string.Empty;
+        public string? RscId { get; set; }
+        public double? Sbv { get; set; }
+        public long? GamesPlayed { get; set; }
+        public long? Wins { get; set; }
+        public long? Losses { get; set; }
+        public double? WinPct { get; set; }
+        public long? Goals { get; set; }
+        public long? Assists { get; set; }
+        public long? Saves { get; set; }
+        public long? Mmr { get; set; }
+        public long FromRoster { get; set; }
+    }
+
+    /// <summary>
+    /// A team's squad for a season, with each player's stats where they have any.
+    ///
+    /// For the CURRENT season the squad is the Contracts roster and nothing else — that sheet is
+    /// what says who plays here now. Someone traded away earlier in the season is no longer on
+    /// the team, however many games they played in a shirt, so they are not in its squad; their
+    /// games still count towards the team's record, which is what the standings are for.
+    ///
+    /// For a PAST season there is no roster to read — Contracts describes today — so the squad
+    /// is whoever actually played for the team that season. Folding today's roster into a past
+    /// season would put this year's signings onto last year's team.
+    /// </summary>
+    public static IReadOnlyList<TeamPlayerRow> TeamPlayers(
+        SqliteConnection connection, string season, string team, string? currentSeason = null)
+    {
+        var includeRoster = currentSeason is not null
+            && string.Equals(season, currentSeason, StringComparison.OrdinalIgnoreCase);
+
+        return connection.Query<TeamPlayerRow>(
+            """
+            WITH squad AS (
+                -- The current season's squad is the roster, full stop.
+                SELECT p.rsc_id AS rsc_id, p.player_name AS player_name
+                FROM player_pool p
+                WHERE @includeRoster = 1 AND p.team_name = @team COLLATE NOCASE
+                UNION
+                -- A past season has no roster to read, so it is whoever played.
+                SELECT s.rsc_id, s.player_name
+                FROM player_stats s
+                WHERE @includeRoster = 0 AND s.season = @season AND s.team = @team COLLATE NOCASE
+            )
+            SELECT COALESCE(ps.player_name, sq.player_name) AS PlayerName,
+                   sq.rsc_id AS RscId,
+                   sbv.sbv AS Sbv,
+                   ps.games_played AS GamesPlayed,
+                   ps.wins AS Wins, ps.losses AS Losses, ps.win_pct AS WinPct,
+                   ps.goals AS Goals, ps.assists AS Assists, ps.saves AS Saves,
+                   pool.current_mmr AS Mmr,
+                   CASE WHEN ps.rsc_id IS NULL THEN 1 ELSE 0 END AS FromRoster
+            FROM squad sq
+            LEFT JOIN player_stats ps
+                   ON ps.rsc_id = sq.rsc_id AND ps.season = @season
+                  AND ps.team = @team COLLATE NOCASE
+            LEFT JOIN sbv_snapshots sbv
+                   ON sbv.rsc_id = sq.rsc_id AND sbv.season = @season
+            LEFT JOIN player_pool pool ON pool.rsc_id = sq.rsc_id
+            -- Played first, most games at the top; anyone yet to play sits below them.
+            ORDER BY COALESCE(ps.games_played, -1) DESC, PlayerName;
+            """, new { season, team, includeRoster = includeRoster ? 1 : 0 }).ToList();
+    }
+
     /// <summary>Which (tier, team) pairs have a schedule at all, so the UI can offer only those.</summary>
     public static IReadOnlyList<string> ScheduleTiers(SqliteConnection connection, string season)
         => connection.Query<string>(

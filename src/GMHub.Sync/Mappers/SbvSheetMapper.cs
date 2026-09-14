@@ -95,8 +95,21 @@ public static class SbvSheetMapper
     {
         if (string.IsNullOrWhiteSpace(title)) return true;
         return title.Contains("testing", StringComparison.OrdinalIgnoreCase)
-            || title.Contains("copy of", StringComparison.OrdinalIgnoreCase);
+            || title.Contains("copy of", StringComparison.OrdinalIgnoreCase)
+            // The league publishes preseason as its own sheet alongside the season's — "S27
+            // Preseason RSC SBV" next to "S27 RSC SBV". Both carry the same season in their
+            // title, so both used to be read and stored under it, and whichever the folder
+            // happened to list last overwrote the other. That put preseason exhibition games on
+            // screen as the season's record.
+            //
+            // Preseason is not the season's record, so it is not read at all. What it is not is
+            // a "test copy": it is real, just a different competition.
+            || IsPreseasonTitle(title);
     }
+
+    /// <summary>Its own check, so the skip can be reported for what it is.</summary>
+    public static bool IsPreseasonTitle(string? title)
+        => title is not null && title.Contains("preseason", StringComparison.OrdinalIgnoreCase);
 
     private static string Cell(IReadOnlyList<string> row, int col) => col < row.Count ? row[col] : string.Empty;
     private static double? ParseDouble(string raw) => double.TryParse(raw, out var v) ? v : null;

@@ -940,7 +940,12 @@ button.pv-nav { padding: 2px 9px; font-size: 13px; }
 .pv-radar { width: 100%; max-width: 340px; display: block; }
 .pv-grid { fill: none; stroke: var(--line); }
 .pv-spoke { stroke: var(--line); }
-.pv-peer { fill: rgba(138, 148, 156, 0.10); stroke: var(--faint); stroke-dasharray: 3 3; }
+/* The tier median. A real shape now rather than a ring at the halfway mark, so it is drawn a
+   little stronger — it is the thing the player's shape is read against. */
+.pv-peer { fill: rgba(138, 148, 156, 0.14); stroke: var(--dim); stroke-dasharray: 3 3; }
+/* Marks an axis where a lower number is the better one, and the plot is flipped to match. */
+.pv-axisf { fill: var(--faint); font-size: 7px; }
+span.pv-axisf { color: var(--faint); font-size: 9px; }
 .pv-me { fill: rgba(91, 140, 255, 0.22); stroke: var(--accent); stroke-width: 1.6; }
 .pv-axis { fill: var(--dim); font-size: 9px; font-family: Arial, sans-serif; }
 .pv-axis.none { fill: #3d444a; }
@@ -1008,6 +1013,13 @@ button.pv-nav { padding: 2px 9px; font-size: 13px; }
 .pv-axisn { fill: var(--faint); font-size: 8px; }
 /* ---- spreadsheet view of the pool ---- */
 .pv-mode { display: flex; gap: 3px; padding: 12px 20px 0; }
+/* The way back to the spreadsheet. Quiet — it is a return path, not a destination. */
+button.pv-back {
+  font-size: 11.5px; padding: 4px 10px 4px 7px; border-radius: 4px;
+  background: none; border: 1px solid transparent; color: var(--dim);
+  font-family: inherit; cursor: pointer;
+}
+button.pv-back:hover { background: var(--raised); border-color: var(--line); color: var(--text); }
 button.pv-tab {
   font-size: 11.5px; padding: 4px 12px; border-radius: 4px;
   background: var(--raised); border: 1px solid var(--line); color: var(--dim);
@@ -1113,6 +1125,29 @@ button.pl-name.scout {
   font: inherit; color: inherit; cursor: pointer; text-align: left;
 }
 button.pl-name.scout:hover { color: var(--accent); }
+
+/* The player profile overlay. Same frame as the scouting card so dismissing works the same way
+   wherever a card opens; wider, because it carries the radar and the full season table. */
+.pc-scrim {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(6, 8, 10, 0.72);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 40px 24px; overflow-y: auto;
+}
+.pc-scrim[hidden] { display: none; }
+.pc-panel {
+  width: min(1080px, 100%);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+/* The card is built for a full-height pane; inside the overlay it sizes to its content. */
+.pc-panel .pv-main { height: auto; overflow: visible; padding: 18px 22px 22px; }
+button.pc-close {
+  background: none; border: 1px solid var(--line); border-radius: 4px;
+  color: var(--dim); font-family: inherit; font-size: 12px;
+  padding: 2px 8px; cursor: pointer;
+}
+button.pc-close:hover { color: var(--text); border-color: var(--accent); }
 
 .sc-scrim {
   position: fixed; inset: 0; z-index: 60;
@@ -1472,7 +1507,7 @@ button.ty-v:hover { color: var(--text); }
 .sn-tbl { display: grid; font-variant-numeric: tabular-nums; }
 /* W–L gets 62px, not the 46px a "27–33" needs, so a 3-digit season ("102–98") still fits and
    the column never reflows mid-season. */
-.sn-tbl.league { grid-template-columns: 30px minmax(0,1.3fr) minmax(0,1fr) 62px 56px; }
+.sn-tbl.league { grid-template-columns: 28px minmax(0,1.15fr) minmax(0,0.85fr) 62px 56px; }
 .sn-tbl.mine   { grid-template-columns: 84px minmax(0,1fr) 62px 56px 74px; }
 .sn-tbl > .h {
   font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.07em;
@@ -1488,7 +1523,7 @@ button.ty-v:hover { color: var(--text); }
   padding: 0; background: none; border: none; border-bottom: 1px solid var(--line-soft);
   border-radius: 0; color: var(--text); font-family: inherit; cursor: pointer;
 }
-.sn-row .c { padding: 4px 7px; font-size: 12.5px; overflow: hidden; }
+.sn-row .c { padding: 4px 5px; font-size: 12.5px; overflow: hidden; }
 .sn-row .c.r { text-align: right; }
 .sn-row .ell { text-overflow: ellipsis; white-space: nowrap; }
 .sn-row .dim { color: var(--dim); }
@@ -1521,6 +1556,45 @@ button.ty-v:hover { color: var(--text); }
 
 .sn-tot { margin: 9px 0 0; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .sn-tot strong { color: var(--text); }
+
+/* The squad, above everything else in the pane: after picking a team off a fixture list, who
+   they actually are is the first question. */
+.sn-sq { margin-bottom: 18px; }
+.sn-sq h2 {
+  font-family: var(--serif); font-weight: 500; font-size: 14px; margin: 0 0 7px;
+  display: flex; align-items: baseline; gap: 8px;
+}
+.sn-sqt {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) 48px 48px 34px 52px 50px 34px 34px 34px;
+  font-variant-numeric: tabular-nums;
+}
+.sn-sqt > .c.wl { white-space: nowrap; }
+.sn-sqt > .h {
+  font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.07em;
+  color: var(--faint); font-weight: 600; padding: 0 5px 5px;
+  border-bottom: 1px solid var(--line);
+}
+.sn-sqt > .h.r { text-align: right; }
+.sn-sqt > .c {
+  padding: 4px 5px; font-size: 12.5px; overflow: hidden;
+  border-bottom: 1px solid var(--line-soft);
+}
+.sn-sqt > .c.r { text-align: right; }
+.sn-sqt > .c.dim { color: var(--dim); }
+.sn-sqt > .c.nm { text-overflow: ellipsis; white-space: nowrap; }
+/* A name is a way into that player's profile, so it has to look like one. */
+button.sq-open {
+  background: none; border: none; border-bottom: 1px solid var(--line-soft);
+  border-radius: 0; font: inherit; color: var(--text); text-align: left; cursor: pointer;
+}
+button.sq-open:hover { color: var(--accent); }
+button.sq-open:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+/* SBV is the one number here that ranks players against each other, so it carries the accent. */
+.sn-sqt > .c.sbv { color: var(--accent); }
+/* A real zero before the season starts, not a value worth drawing the eye to. */
+.sn-sqt > .c.sbv.zero { color: var(--faint); }
+.sn-sqt .none { color: var(--faint); }
 
 /* The published fixture list. Sits above the results, because "who's next" is the question
    this tab gets opened for; the results below are the record of what already happened. */

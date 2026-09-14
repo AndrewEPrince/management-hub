@@ -1164,15 +1164,16 @@ public partial class MainWindow : Window
                 ? []
                 : SeasonFixtureRepository.ForTeam(connection, fixtureSeason, team);
 
+            var season = args.GetProperty("season").GetString() ?? "";
+
             return Task.FromResult<object?>(new
             {
                 matches = StandingsRepository.Schedule(
-                    connection,
-                    args.GetProperty("season").GetString() ?? "",
-                    args.GetProperty("tier").GetString() ?? "",
-                    team),
+                    connection, season, args.GetProperty("tier").GetString() ?? "", team),
                 fixtureSeason,
                 fixtures,
+                players = StandingsRepository.TeamPlayers(
+                    connection, season, team, AppConfig.SeasonOn(connection)),
                 today = DateTime.Now.ToString("yyyy-MM-dd")
             });
         });

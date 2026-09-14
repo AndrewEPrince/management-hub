@@ -1,5 +1,6 @@
 import { call } from "./bridge.js";
 import { fmt, escapeHtml } from "./roster.js";
+import { openPlayerCard } from "./playercard.js";
 
 /**
  * Standings and schedule.
@@ -23,6 +24,7 @@ let loadingMatches = false;
 let fixtures = null;
 let fixtureSeason = null;
 let today = null;
+let players = null;
 
 /**
  * Also the post-sync refresh. Re-entering keeps the season and tier you were on rather than
@@ -216,7 +218,74 @@ function pane() {
 
   if (loadingMatches) return `${head}<p class="hint">loading…</p>`;
 
-  return `${head}${fixtureList()}${results()}`;
+  return `${head}${roster()}${fixtureList()}${results()}`;
+}
+
+/**
+ * Who is on this team, above the schedule — the first thing you want after picking a team off
+ * a fixture list is who you are actually playing.
+ *
+ * Before a season is played there are no per-game numbers, so those columns are blank and only
+ * SBV and MMR are shown. Blank rather than zero: a zero here would read as "played and did
+ * nothing", which is a different and much worse claim than "has not played yet".
+ */
+function roster() {
+  if (!players?.length) return "";
+
+  const none = `<span class="none">–</span>`;
+
+  // A player with no stat line has not played, which is per PLAYER and not per squad: a roster
+  // of four where one has yet to appear is the ordinary case early in a season. For them the
+  // counting stats are zero rather than unknown — a dash would suggest the number is missing
+  // and might be something else, where 0 says what is actually true.
+  const yetToPlay = (p) => p.fromRoster === 1;
+  const num = (p, v) => (yetToPlay(p) ? "0" : v == null ? none : fmt(v, 0));
+  const sbv = (p) => (yetToPlay(p) ? "0" : p.sbv == null ? none : fmt(p.sbv, 1));
+  const record = (p) => (yetToPlay(p)
+    ? "0–0"
+    : p.wins == null && p.losses == null ? none : `${p.wins ?? 0}–${p.losses ?? 0}`);
+
+  /**
+   * Win rate. Derived from the player's own wins and losses rather than taken from the sheet's
+   * win_pct column, which is blank on some seasons — and a rate that disappears for a whole
+   * season reads as a gap in the player rather than in the source.
+   */
+  const winPct = (p) => {
+    if (yetToPlay(p)) return none;   // no games: a rate would be 0/0, which is not 0%
+    const played = (p.wins ?? 0) + (p.losses ?? 0);
+    if (played === 0) return p.winPct == null ? none : `${fmt(p.winPct * 100, 1)}%`;
+    return `${fmt((100 * (p.wins ?? 0)) / played, 1)}%`;
+  };
+
+  const waiting = players.filter(yetToPlay).length;
+
+  return `
+    <section class="sn-sq">
+      <h2>Squad
+        <span class="sn-meta">${players.length} player${players.length === 1 ? "" : "s"}${
+          waiting === players.length ? " · no games played yet"
+            : waiting ? ` · ${waiting} yet to play` : ""}</span>
+      </h2>
+      <div class="sn-sqt">
+        <div class="h">Player</div>
+        <div class="h r">SBV</div><div class="h r">MMR</div><div class="h r">GP</div>
+        <div class="h r">W–L</div><div class="h r">Win%</div>
+        <div class="h r">G</div><div class="h r">A</div><div class="h r">S</div>
+        ${players.map((p) => `
+          ${p.rscId
+            ? `<button class="c nm ell sq-open" data-rsc="${escapeHtml(p.rscId)}"
+                       title="Open ${escapeHtml(p.playerName)}'s profile">${escapeHtml(p.playerName)}</button>`
+            : `<div class="c nm ell" title="${escapeHtml(p.playerName)}">${escapeHtml(p.playerName)}</div>`}
+          <div class="c r sbv${yetToPlay(p) ? " zero" : ""}">${sbv(p)}</div>
+          <div class="c r dim">${p.mmr == null ? none : fmt(p.mmr, 0)}</div>
+          <div class="c r dim">${num(p, p.gamesPlayed)}</div>
+          <div class="c r wl">${record(p)}</div>
+          <div class="c r">${winPct(p)}</div>
+          <div class="c r">${num(p, p.goals)}</div>
+          <div class="c r">${num(p, p.assists)}</div>
+          <div class="c r">${num(p, p.saves)}</div>`).join("")}
+      </div>
+    </section>`;
 }
 
 /**
@@ -297,6 +366,8 @@ function results() {
 // ---- wiring ----
 
 function wire() {
+  wireSquad();
+
   host.querySelectorAll("[data-scope]").forEach((b) =>
     b.addEventListener("click", () => {
       if (scope === b.dataset.scope) return;
@@ -329,6 +400,20 @@ function renderPane() {
   right.innerHTML = pane();
   host.querySelectorAll(".sn-row").forEach((b) =>
     b.classList.toggle("sel", b.dataset.team === selected?.team && b.dataset.tier === selected?.tier));
+  wireSquad();
+}
+
+/**
+ * A squad name opens that player's full profile in an overlay — the same card the Players tab
+ * shows, but dismissable, so a glance at who you are playing does not cost you your place in
+ * the season you were reading.
+ *
+ * Attached to the buttons themselves, which are replaced on every render, so listeners cannot
+ * pile up. The pane redraws by two different routes and only one of them re-runs wire().
+ */
+function wireSquad() {
+  host.querySelectorAll(".sq-open").forEach((b) =>
+    b.addEventListener("click", () => openPlayerCard(b.dataset.rsc)));
 }
 
 async function loadMatches() {
@@ -345,9 +430,11 @@ async function loadMatches() {
     fixtures = res.fixtures ?? [];
     fixtureSeason = res.fixtureSeason ?? null;
     today = res.today ?? null;
+    players = res.players ?? [];
   } catch {
     matches = [];
     fixtures = [];
+    players = [];
   }
   loadingMatches = false;
   renderPane();

@@ -518,12 +518,37 @@ public sealed class SyncOrchestrator(
             {
                 if (SbvSheetMapper.IsExcludedTitle(sheet.Title))
                 {
-                    warnings.Add($"Skipped '{sheet.Title}' — looks like a test copy, not a real season.");
+                    warnings.Add(SbvSheetMapper.IsPreseasonTitle(sheet.Title)
+                        ? $"Skipped '{sheet.Title}' — preseason is its own competition, not this season's record."
+                        : $"Skipped '{sheet.Title}' — looks like a test copy, not a real season.");
                     continue;
                 }
 
                 var seasonLabel = SbvSheetMapper.SeasonFromTitle(sheet.Title);
                 if (seasonLabel is null) continue; // not a season sheet — skip quietly
+
+                // Two sheets claiming one season is not something to resolve quietly. Each is
+                // stored under the season as its key, so the second silently replaces the first
+                // and which one survives comes down to the order the folder happened to list
+                // them in. One sheet is kept, deterministically, and the clash is reported.
+                var clash = candidates.FirstOrDefault(c =>
+                    string.Equals(c.Season, seasonLabel, StringComparison.OrdinalIgnoreCase));
+                if (clash.Sheet is not null)
+                {
+                    var keep = string.CompareOrdinal(clash.Sheet.Title, sheet.Title) <= 0 ? clash.Sheet : sheet;
+                    var drop = ReferenceEquals(keep, clash.Sheet) ? sheet : clash.Sheet;
+                    warnings.Add(
+                        $"{seasonLabel}: two sheets claim this season — '{clash.Sheet.Title}' and "
+                        + $"'{sheet.Title}'. Reading '{keep.Title}' and ignoring '{drop.Title}'.");
+
+                    if (!ReferenceEquals(keep, clash.Sheet))
+                    {
+                        candidates.Remove(clash);
+                        candidates.Add((sheet, seasonLabel));
+                    }
+                    continue;
+                }
+
                 candidates.Add((sheet, seasonLabel));
             }
 
@@ -552,6 +577,9 @@ public sealed class SyncOrchestrator(
             // earlier in this same run as well as ones already in the database.
             var statFingerprints = PlayerStatsRepository.StoredFingerprints(connection)
                 .ToDictionary(kv => kv.Key, kv => kv.Value);
+
+            var sbvGamesFingerprints = SbvRepository.StoredGamesFingerprints(connection)
+                .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
 
             var toRead = candidates
                 .Where(c => NeedsSbv(c.Season) || NeedsStats(c.Season))
@@ -600,11 +628,54 @@ public sealed class SyncOrchestrator(
                     }
                     else
                     {
-                        using var tx = connection.BeginTransaction();
-                        SbvRepository.ReplaceForSeason(connection, tx, season, snapshots.Select(s => new SbvRow(
-                            s.RscId, s.PlayerName, (int?)s.PriorTier, s.Sbv, s.GamesPlayed, s.Rpv)), syncedAt);
-                        tx.Commit();
-                        loaded.Add((season, snapshots.Count));
+                        var sbvRows = snapshots.Select(s => new SbvRow(
+                            s.RscId, s.PlayerName, (int?)s.PriorTier, s.Sbv, s.GamesPlayed, s.Rpv)).ToList();
+
+                        // The same preseason-copy problem the stats below have: until the league
+                        // rebuilds the sheet, a new season's SBV tab is last season's numbers
+                        // under this season's name. Storing it means every player shows an SBV
+                        // they have not earned yet — the true value before a ball is kicked is
+                        // zero — and that number drives roster and trade decisions.
+                        var gamesPrint = SbvRepository.GamesFingerprint(sbvRows);
+                        var sbvTwin = sbvGamesFingerprints
+                            .FirstOrDefault(kv => kv.Key != season && kv.Value == gamesPrint).Key;
+
+                        var thisNum = SbvRepository.SeasonNumber(season) ?? int.MaxValue;
+                        var twinNum = sbvTwin is null
+                            ? int.MaxValue
+                            : SbvRepository.SeasonNumber(sbvTwin) ?? int.MaxValue;
+
+                        if (sbvTwin is not null && thisNum > twinNum)
+                        {
+                            // The games belong to the season actually played, which is the older
+                            // label. Delete rather than merely skip: an earlier sync stored this
+                            // copy before the check existed, and leaving it would keep serving
+                            // last season's SBV as this season's.
+                            SbvRepository.DeleteSeason(connection, season);
+                            sbvGamesFingerprints.Remove(season);
+                            warnings.Add(
+                                $"{season}: SBV is last season's — same players and the same games "
+                                + $"played as {sbvTwin}, so the sheet has not been rebuilt yet. "
+                                + $"Not stored as {season}; SBV is 0 until games are played.");
+                        }
+                        else
+                        {
+                            if (sbvTwin is not null)
+                            {
+                                // Arrived newest-first, so the copy may already be stored under
+                                // the newer label; the played season takes the numbers.
+                                SbvRepository.DeleteSeason(connection, sbvTwin);
+                                sbvGamesFingerprints.Remove(sbvTwin);
+                                warnings.Add($"{sbvTwin}: SBV is identical to {season} — treated as a "
+                                    + $"preseason copy of it, so only {season} is counted.");
+                            }
+
+                            using var tx = connection.BeginTransaction();
+                            SbvRepository.ReplaceForSeason(connection, tx, season, sbvRows, syncedAt);
+                            tx.Commit();
+                            sbvGamesFingerprints[season] = gamesPrint;
+                            loaded.Add((season, snapshots.Count));
+                        }
                     }
                 }
 

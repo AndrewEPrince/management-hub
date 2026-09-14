@@ -203,15 +203,36 @@ function radar(axes) {
   // the unused spoke keeps a greyed label.
   const withData = axes.map((a, i) => ({ a, i })).filter(({ a }) => a.percentile != null);
 
-  const poly = (value) => withData
-    .map(({ a, i }) => pt(i, (value(a) / 100) * R).map((c) => c.toFixed(1)).join(","))
+  /**
+   * Where a value sits on an axis, 0 at the centre and 100 at the outer ring.
+   *
+   * Plotted against the tier's own spread — the outer ring is the best anyone in the tier
+   * managed — rather than as a percentile rank. That change is what lets the median have a
+   * shape at all: on a percentile scale the median is 50 on every axis by definition, so it
+   * could only ever draw a circle, which is why the grey ring used to say nothing.
+   *
+   * Axes where less is better are flipped, so further out still means better everywhere and
+   * the two shapes stay comparable at a glance.
+   */
+  const radius = (a, value) => {
+    if (value == null || a.peerMax == null || a.peerMax <= 0) return null;
+    const share = a.lowerIsBetter ? 1 - value / a.peerMax : value / a.peerMax;
+    return Math.max(0, Math.min(100, share * 100));
+  };
+
+  // Both shapes must use the same vertices, so an axis is only plotted when BOTH have a value.
+  const plotted = withData.filter(({ a }) =>
+    radius(a, a.value) != null && radius(a, a.peerMedian) != null);
+
+  const poly = (value) => plotted
+    .map(({ a, i }) => pt(i, (radius(a, value(a)) / 100) * R).map((c) => c.toFixed(1)).join(","))
     .join(" ");
 
-  const shape = withData.length >= 3
-    ? `<polygon points="${poly(() => 50)}" class="pv-peer" />
-       <polygon points="${poly((a) => a.percentile)}" class="pv-me" />`
+  const shape = plotted.length >= 3
+    ? `<polygon points="${poly((a) => a.peerMedian)}" class="pv-peer" />
+       <polygon points="${poly((a) => a.value)}" class="pv-me" />`
     // Two points can't enclose an area; a line at least still shows where they sit.
-    : `<polyline points="${poly((a) => a.percentile)}" class="pv-me thin" />`;
+    : `<polyline points="${poly((a) => a.value)}" class="pv-me thin" />`;
 
   return `
     <svg class="pv-radar" viewBox="-190 -142 380 300" role="img" aria-label="Percentile radar">
@@ -225,8 +246,11 @@ function radar(axes) {
       ${axes.map((a, i) => {
         const [x, y] = pt(i, R + 20);
         const anchor = x > 6 ? "start" : x < -6 ? "end" : "middle";
+        // The percentile stays on the label. The shape now shows values rather than ranks, and
+        // "62nd" is still the quickest way to read how a player stands in their tier.
         return `<text x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" text-anchor="${anchor}"
                  class="pv-axis${a.percentile == null ? " none" : ""}">${escapeHtml(a.label)}${
+                   a.lowerIsBetter ? ` <tspan class="pv-axisf">▼</tspan>` : ""}${
                    a.percentile == null ? "" : ` <tspan class="pv-axisn">${a.percentile}</tspan>`}</text>`;
       }).join("")}
     </svg>`;
@@ -342,7 +366,24 @@ function pane() {
   if (loadingProfile) return `<div class="pv-main"><p class="hint">loading…</p></div>`;
   if (!profile) return `<div class="pv-main"><p class="hint">Pick a player on the left.</p></div>`;
 
-  const p = profile;
+  return profileCard(profile, {
+    actions: `
+      <button class="pv-nav" id="pv-prev" title="Previous in the filtered list">‹</button>
+      <button class="pv-nav" id="pv-next" title="Next in the filtered list">›</button>`,
+  });
+}
+
+/**
+ * One player's profile, on its own.
+ *
+ * Exported so the overlay opened from a team's squad shows exactly this — the same radar, the
+ * same career trend, the same season table — rather than a second, slightly different profile
+ * that would drift from this one the first time either is changed.
+ *
+ * <paramref name="actions"/> fills the right-hand slot of the header: list navigation in this
+ * tab's pane, a close button in the overlay. Everything else is identical.
+ */
+export function profileCard(p, { actions = "" } = {}) {
   const noStats = p.seasons.length === 0;
   const missingAxes = p.radar.filter((a) => a.percentile == null).map((a) => a.label);
 
@@ -357,8 +398,7 @@ function pane() {
         ${p.franchiseName ? `<span class="pv-sub">${escapeHtml(p.franchiseName)}</span>` : ""}
         ${discordChip(p.discordId)}
         <span class="pv-sp"></span>
-        <button class="pv-nav" id="pv-prev" title="Previous in the filtered list">‹</button>
-        <button class="pv-nav" id="pv-next" title="Next in the filtered list">›</button>
+        ${actions}
       </header>
 
       ${noStats ? `<p class="hint quiet">No season stats for this player.</p>` : `
@@ -368,8 +408,9 @@ function pane() {
             ${radar(p.radar)}
             <p class="pv-legend">
               <span class="pv-key me"></span> this player
-              <span class="pv-key peer"></span> peer midpoint
-              <span class="pv-peers">${p.peerCount} peers with ${p.minGamesForPeers}+ games</span>
+              <span class="pv-key peer"></span> tier median
+              <span class="pv-peers">${p.peerCount} peers with ${p.minGamesForPeers}+ games ·
+                outer ring = best in the tier · <span class="pv-axisf">▼</span> lower is better</span>
             </p>
             ${missingAxes.length ? `<p class="pv-warn">No data for ${escapeHtml(missingAxes.join(", "))} —
               those columns exist only on the RPV sheet, which covers one season.</p>` : ""}
@@ -393,11 +434,19 @@ function pane() {
     </div>`;
 }
 
+/**
+ * A way back to the spreadsheet, shown only while a profile is open.
+ *
+ * Was a pair of tabs. They were the wrong shape for how the screen is used: you arrive at a
+ * profile by clicking a name in the spreadsheet, so the only move that follows is going back —
+ * and a "Profile" tab you can press while already on it, or press from the spreadsheet with no
+ * player chosen, is a control that does nothing half the time.
+ */
 function modeBar() {
+  if (mode !== "profile") return "";
   return `
     <div class="pv-mode">
-      <button class="pv-tab${mode === "table" ? " on" : ""}" data-mode="table">Spreadsheet</button>
-      <button class="pv-tab${mode === "profile" ? " on" : ""}" data-mode="profile">Profile</button>
+      <button class="pv-back" data-mode="table" title="Back to the spreadsheet">‹ Spreadsheet</button>
     </div>`;
 }
 
@@ -439,8 +488,17 @@ function renderPane() {
 function wirePane() {
   host.querySelector("#pv-prev")?.addEventListener("click", () => step(-1));
   host.querySelector("#pv-next")?.addEventListener("click", () => step(1));
+  wireProfileCard(host);
+}
 
-  host.querySelector(".pv-dc-open")?.addEventListener("click", async (e) => {
+/**
+ * The controls inside a profile card — currently the Discord chip's open and copy buttons.
+ *
+ * Exported alongside profileCard so anywhere showing that markup gets working buttons, instead
+ * of an overlay whose Discord chip silently does nothing.
+ */
+export function wireProfileCard(root) {
+  root.querySelector(".pv-dc-open")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     // The host validates and builds the URL; the page only ever hands over the id. If the
     // id is malformed the host declines rather than opening something unexpected, and
@@ -453,7 +511,7 @@ function wirePane() {
     setTimeout(() => { btn.textContent = was; }, 1600);
   });
 
-  host.querySelector(".pv-dc-copy")?.addEventListener("click", async (e) => {
+  root.querySelector(".pv-dc-copy")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     const mention = `<@${btn.dataset.discord}>`;
     try {
@@ -594,7 +652,9 @@ function wire() {
   wireRows();
   wirePins();
 
-  host.querySelectorAll(".pv-tab").forEach((b) =>
+  // By data-mode rather than by class: the mode bar is a back button now, and a selector tied
+  // to the old tab class would silently stop matching it.
+  host.querySelectorAll(".pv-mode [data-mode]").forEach((b) =>
     b.addEventListener("click", () => {
       if (mode === b.dataset.mode) return;
       mode = b.dataset.mode;

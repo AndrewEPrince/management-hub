@@ -60,8 +60,21 @@ public sealed record TypicalStat(string Key, string Label, double? Value, string
 
 /// <param name="Percentile">Rank against same-season, same-tier peers, already flipped for
 /// stats where less is better.</param>
+/// <param name="PeerMedian">
+/// The middle value among this tier's peers on this axis. Median rather than mean: a couple of
+/// extreme seasons drag an average away from what a typical player actually does.
+/// </param>
+/// <param name="PeerMax">
+/// The highest value any peer in the tier reached on this axis — the outer edge of the radar.
+///
+/// The chart first used the 90th percentile here, which read well as a statistic and badly as a
+/// picture: 41% of players hit the outer ring on at least one axis, and a shape flattened
+/// against the edge has lost the thing a radar is for. Against the tier's best nothing can
+/// overflow, and the median lands mid-chart with room to see either side of it.
+/// </param>
 public sealed record RadarAxis(
-    string Key, string Label, double? Value, int? Percentile, double? PeerAverage, bool LowerIsBetter);
+    string Key, string Label, double? Value, int? Percentile,
+    double? PeerMedian, double? PeerMax, bool LowerIsBetter);
 
 public sealed record PlayerProfile(
     string RscId, string PlayerName, string? Tier, double? CurrentMmr, long? KeeperRound,
@@ -415,6 +428,7 @@ public static class PlayerProfileRepository
         return sorted.Count % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2.0;
     }
 
+
     /// <summary>
     /// Each axis as a percentile against everyone who played that season in that tier with at
     /// least <see cref="MinGamesForPeers"/> games.
@@ -456,18 +470,42 @@ public static class PlayerProfileRepository
             var values = peers.Select(pick).Where(v => v is not null).Select(v => v!.Value).ToList();
 
             int? percentile = null;
-            double? peerAvg = null;
-            if (mine is not null && values.Count > 0)
+            double? peerMedian = null;
+            double? peerMax = null;
+
+            if (values.Count > 0)
             {
-                peerAvg = values.Average();
-                var below = values.Count(v => v < mine.Value);
-                var raw = (int)Math.Round(100.0 * below / values.Count);
-                // Flipped for stats where less is better, so a high percentile always reads
-                // as "good" no matter which way the underlying number runs.
-                percentile = lowerIsBetter ? 100 - raw : raw;
+                peerMedian = Median(values);
+                peerMax = values.Max();
             }
 
-            axes.Add(new RadarAxis(key, label, mine, percentile, peerAvg, lowerIsBetter));
+            if (mine is not null && values.Count > 0)
+            {
+                // The player is in this list themselves whenever they met the games floor, and
+                // ranking someone against their own row is meaningless — it also caps the best
+                // in a tier below 100, because they would count as tied with themselves.
+                var selfCounted = (latest.GamesPlayed ?? 0) >= MinGamesForPeers ? 1 : 0;
+                var others = values.Count - selfCounted;
+
+                if (others > 0)
+                {
+                    var below = values.Count(v => v < mine.Value);
+                    var level = values.Count(v => v == mine.Value) - selfCounted;
+
+                    // Ties count half, the midrank convention. Counting only peers strictly
+                    // below put a player who is exactly average a few points under 50 — enough
+                    // that the number on the axis disagreed with the picture, which plots them
+                    // right on the median line. It is also the fairer reading: players sharing
+                    // a value are level with each other, not each behind the others.
+                    var raw = (int)Math.Round(100.0 * (below + level / 2.0) / others);
+
+                    // Flipped for stats where less is better, so a high percentile always reads
+                    // as "good" no matter which way the underlying number runs.
+                    percentile = lowerIsBetter ? 100 - raw : raw;
+                }
+            }
+
+            axes.Add(new RadarAxis(key, label, mine, percentile, peerMedian, peerMax, lowerIsBetter));
         }
 
         return (axes, peers.Count);

@@ -472,6 +472,156 @@ public class SyncOrchestratorTests
         }
     }
 
+    /// <summary>
+    /// The folder holds a preseason sheet beside the season's own, both naming the same season.
+    ///
+    /// Both used to be read and stored under that season, so the one the folder happened to list
+    /// last won — which is how preseason exhibition games came to be displayed as the regular
+    /// season. The season's record has to come from the season's sheet, whichever order they
+    /// arrive in.
+    /// </summary>
+    [Fact]
+    public async Task RunAsync_ReadsTheSeasonSheetNotThePreseasonOneBesideIt()
+    {
+        var dbPath = NewTempDb();
+        var cs = $"Data Source={dbPath}";
+        try
+        {
+            var options = Options();
+            const string PreseasonId = "rpv-s26-preseason";
+
+            // Same season in both titles; the preseason sheet carries different numbers.
+            var preseasonGrid = RpvGrid.Select(r => r.ToArray()).ToArray();
+            for (var i = 1; i < preseasonGrid.Length; i++)
+            {
+                preseasonGrid[i][7] = "99.9";   // SBV
+                preseasonGrid[i][9] = "3";      // GP
+            }
+
+            // Listed AFTER the real sheet, which is the order that used to lose.
+            var folders = new FakeFolderClient(
+                new FolderSheet(RpvId, "S26 RSC SBV"),
+                new FolderSheet(PreseasonId, "S26 Preseason RSC SBV"));
+
+            var result = await new SyncOrchestrator(
+                Client(options)
+                    .WithTitle(PreseasonId, "S26 Preseason RSC SBV")
+                    .With(PreseasonId, options.SbvPlayerStatsRange, preseasonGrid)
+                    .With(PreseasonId, options.RpvStatsRanges[0], StatsGrid),
+                cs, options, folders).RunAsync();
+
+            Assert.Empty(result.Errors);
+            Assert.Contains(result.Warnings, w => w.Contains("Preseason", StringComparison.OrdinalIgnoreCase));
+
+            using var db = new SqliteConnection(cs);
+            db.Open();
+
+            // The season's own numbers, not the preseason sheet's.
+            Assert.Equal(83.4, db.ExecuteScalar<double>(
+                "SELECT sbv FROM sbv_snapshots WHERE season='S26' AND rsc_id='RSC005308';"));
+            Assert.Equal(44, db.ExecuteScalar<long>(
+                "SELECT games_played FROM sbv_snapshots WHERE season='S26' AND rsc_id='RSC005308';"));
+            Assert.Equal(0, db.ExecuteScalar<int>(
+                "SELECT COUNT(*) FROM sbv_snapshots WHERE sbv = 99.9;"));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(dbPath);
+        }
+    }
+
+    /// <summary>
+    /// The handover from a preseason copy to a season actually being played.
+    ///
+    /// Until the league rebuilds them, a new season's sheets are last season's numbers under
+    /// this season's name, and the app refuses to count that as its own season. The question
+    /// this answers is what happens NEXT: once real games appear on those sheets, does it pick
+    /// them up on its own, or does someone have to notice and intervene?
+    ///
+    /// Two syncs against the same folder — the second with the new season's sheet rebuilt with
+    /// real games — and the app has to move over by itself.
+    /// </summary>
+    [Fact]
+    public async Task RunAsync_SwitchesToTheNewSeasonOnceItsSheetHasRealGames()
+    {
+        var dbPath = NewTempDb();
+        var cs = $"Data Source={dbPath}";
+        try
+        {
+            var options = Options();
+            const string NewRpvId = "rpv-s27";
+
+            // The S27 sheet as it stands in preseason: a copy of S26, same players, same games.
+            var copyOfLastSeason = RpvGrid.Select(r => r.ToArray()).ToArray();
+
+            var folders = new FakeFolderClient(
+                new FolderSheet(NewRpvId, "RSC S27 RPV"),
+                new FolderSheet(RpvId, "RSC S26 RPV"));
+
+            var first = await new SyncOrchestrator(
+                Client(options)
+                    .WithTitle(NewRpvId, "RSC S27 RPV")
+                    .With(NewRpvId, options.SbvPlayerStatsRange, copyOfLastSeason)
+                    .With(NewRpvId, options.RpvStatsRanges[0], StatsGrid),
+                cs, options, folders).RunAsync();
+
+            Assert.Empty(first.Errors);
+
+            using (var db = new SqliteConnection(cs))
+            {
+                db.Open();
+                // Refused: it is last season's numbers wearing this season's name.
+                Assert.Equal(0, db.ExecuteScalar<int>(
+                    "SELECT COUNT(*) FROM sbv_snapshots WHERE season = 'S27';"));
+                Assert.Equal(0, db.ExecuteScalar<int>(
+                    "SELECT COUNT(*) FROM player_stats WHERE season = 'S27';"));
+                Assert.True(db.ExecuteScalar<int>(
+                    "SELECT COUNT(*) FROM sbv_snapshots WHERE season = 'S26';") > 0);
+            }
+            Assert.Contains(first.Warnings, w => w.Contains("S27") && w.Contains("SBV"));
+
+            // The league rebuilds the sheet and games start being played: different games, so
+            // no longer a copy of anything.
+            var played = RpvGrid.Select(r => r.ToArray()).ToArray();
+            for (var i = 1; i < played.Length; i++)
+            {
+                played[i][7] = "12.5";   // SBV
+                played[i][9] = "6";      // GP — the column the copy check keys on
+            }
+
+            var second = await new SyncOrchestrator(
+                Client(options)
+                    .WithTitle(NewRpvId, "RSC S27 RPV")
+                    .With(NewRpvId, options.SbvPlayerStatsRange, played)
+                    .With(NewRpvId, options.RpvStatsRanges[0], StatsGrid),
+                cs, options, folders).RunAsync();
+
+            Assert.Empty(second.Errors);
+
+            using (var db = new SqliteConnection(cs))
+            {
+                db.Open();
+                // Moved over on its own, with no intervention between the two runs.
+                Assert.True(db.ExecuteScalar<int>(
+                    "SELECT COUNT(*) FROM sbv_snapshots WHERE season = 'S27';") > 0);
+                Assert.Equal("S27", db.ExecuteScalar<string>(
+                    "SELECT season FROM sbv_snapshots ORDER BY season_num DESC LIMIT 1;"));
+                Assert.Equal(12.5, db.ExecuteScalar<double>(
+                    "SELECT sbv FROM sbv_snapshots WHERE season = 'S27' LIMIT 1;"));
+
+                // And last season is still there — moving on does not throw away the history.
+                Assert.True(db.ExecuteScalar<int>(
+                    "SELECT COUNT(*) FROM sbv_snapshots WHERE season = 'S26';") > 0);
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(dbPath);
+        }
+    }
+
     [Fact]
     public async Task RunAsync_FallsBackToAPlayersMostRecentSeason()
     {
