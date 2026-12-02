@@ -144,6 +144,39 @@ function playerFacts(entry) {
     <span class="pl-status">${escapeHtml(entry.contractStatus ?? entry.franchiseName ?? "unsigned")}</span>`;
 }
 
+const SCORE_LABELS = [
+  ["POS", "Possession"], ["DEF", "Defensive rotations"], ["OFF", "Offensive rotations"],
+  ["PER", "Personality"], ["DEC", "Decision making"],
+];
+const DESIGNATION_LABEL = { draft: "Draft", sign: "Sign", dnd: "DND" };
+
+/**
+ * What the longlist holds on this player, shown on their row: the round you'd take them at,
+ * the overall and category scores, and each scout's note. It is read-only here — the
+ * longlist is where it is decided — and absent entirely for someone who was never on it or
+ * has nothing filled in, so an unscouted row stays as compact as it was.
+ */
+function scouting(entry) {
+  const s = data.scouting?.[entry.entryId];
+  if (!s) return "";
+  const scored = s.scores.some((v) => v != null);
+  if (!scored && !s.targetRound && !s.designation && !s.priority && !s.notes.length) return "";
+
+  return `
+    <div class="pl-scout">
+      <div class="pl-scline">
+        ${s.targetRound ? `<span class="pl-take r${s.targetRound}" title="The earliest round you'd spend on them">take at R${s.targetRound}</span>` : ""}
+        ${s.priority ? `<span class="pl-des v-priority">Priority</span>` : ""}
+        ${s.designation ? `<span class="pl-des v-${s.designation}">${DESIGNATION_LABEL[s.designation] ?? escapeHtml(s.designation)}</span>` : ""}
+        ${scored ? `
+          <span class="pl-ovr" title="Overall — the average of the scores, from ${s.scoutCount} scout${s.scoutCount === 1 ? "" : "s"}"><b>${fmt(s.overall, 1)}</b> overall</span>
+          ${SCORE_LABELS.map(([short, full], i) =>
+            `<span class="pl-sub" title="${full}">${short} <b>${s.scores[i] == null ? "–" : fmt(s.scores[i], 1)}</b></span>`).join("")}` : ""}
+      </div>
+      ${s.notes.map((n) => `<p class="pl-scnote"><b>${escapeHtml(n.scout)}</b> · ${escapeHtml(n.note)}</p>`).join("")}
+    </div>`;
+}
+
 // A filled roster slot.
 function rosterFilled(entry, slot) {
   return `
@@ -151,6 +184,7 @@ function rosterFilled(entry, slot) {
       <span class="pl-slot">${slot}</span>
       <div class="pl-body">
         <div class="pl-line">${playerFacts(entry)}</div>
+        ${scouting(entry)}
         <textarea class="pl-notes" rows="1" placeholder="notes…" data-entry="${entry.entryId}">${escapeHtml(entry.notes ?? "")}</textarea>
       </div>
       <div class="pl-ctl">
@@ -187,6 +221,7 @@ function shortlistRow(entry, rank, total, rosterFull) {
       <span class="pl-rank">${rank}</span>
       <div class="pl-body">
         <div class="pl-line">${playerFacts(entry)}</div>
+        ${scouting(entry)}
         <textarea class="pl-notes" rows="1" placeholder="notes…" data-entry="${entry.entryId}">${escapeHtml(entry.notes ?? "")}</textarea>
       </div>
       <div class="pl-ctl">
@@ -221,6 +256,7 @@ function unplacedRow(entry, rankedCount) {
       <span class="pl-rank none">–</span>
       <div class="pl-body">
         <div class="pl-line">${playerFacts(entry)}</div>
+        ${scouting(entry)}
         <textarea class="pl-notes" rows="1" placeholder="notes…" data-entry="${entry.entryId}">${escapeHtml(entry.notes ?? "")}</textarea>
       </div>
       <div class="pl-ctl place-ctl">

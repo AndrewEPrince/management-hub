@@ -54,19 +54,22 @@ export async function loadCredential() {
 }
 
 export async function loadFlags() {
-  const box = document.getElementById("tiermaker-outdated");
+  const box = document.getElementById("offseason");
   const result = document.getElementById("flags-result");
   const { tierMakerOutdated, keeperSource } = await call("settings.getFlags");
-  box.checked = tierMakerOutdated;
+  // The stored setting is still "Tier Maker is outdated" — the same switch seen from the
+  // other side — so the box shows its opposite. Keeping the stored key means nobody's
+  // existing choice is lost by the relabelling.
+  box.checked = !tierMakerOutdated;
   result.textContent = keeperSource
     ? `Keeper rounds currently loaded from: ${keeperSource}`
     : "No sync yet — keeper rounds not loaded.";
 
   box.onchange = async () => {
-    await call("settings.setTierMakerOutdated", { value: box.checked });
+    await call("settings.setTierMakerOutdated", { value: !box.checked });
     result.textContent = box.checked
-      ? "Saved — run a sync to reload keeper rounds from Contracts · Count/Keeper."
-      : "Saved — run a sync to reload keeper rounds from the Tier Maker.";
+      ? "Saved — run a sync to load keeper rounds, tiers and MMR from the Tier Maker."
+      : "Saved — run a sync to go back to the Contracts sheet.";
   };
 }
 

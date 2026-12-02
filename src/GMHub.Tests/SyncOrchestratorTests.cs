@@ -244,7 +244,7 @@ public class SyncOrchestratorTests
     private static readonly string[][] CountKeeperGrid =
     [
         ["RSC ID", "Player Name", "Base MMR", "Effective MMR", "Tier", "Count", "Keeper"],
-        ["RSC005308", "6 lbs of Yeet", "1505", "1505", "Elite", "5", "4"],
+        ["RSC005308", "6 lbs of Yeet", "1505", "1490", "Elite", "5", "4"],
         ["RSC014097", "Dizz5625", "1480", "1480", "Elite", "1", "1"],
     ];
 
@@ -274,6 +274,11 @@ public class SyncOrchestratorTests
                 "SELECT keeper_round FROM player_pool WHERE player_name = '6 lbs of Yeet';"));
             Assert.Equal(1, db.ExecuteScalar<long>(
                 "SELECT keeper_round FROM player_pool WHERE player_name = 'Dizz5625';"));
+
+            // The MMR on screen stays the Contracts figure (1505). Count/Keeper is the
+            // previous tiering, so its effective MMR (1490) must not replace it.
+            Assert.Equal(1505, db.ExecuteScalar<double>(
+                "SELECT current_mmr FROM player_pool WHERE player_name = '6 lbs of Yeet';"));
 
             // Team counts still arrive, from the Contracts sheet's Tiers tab.
             Assert.Equal(24, db.ExecuteScalar<long>("SELECT team_count FROM tier_defs WHERE tier_id = 3;"));
@@ -309,6 +314,20 @@ public class SyncOrchestratorTests
             Assert.Equal(2, db.ExecuteScalar<long>(
                 "SELECT keeper_round FROM player_pool WHERE player_name = '6 lbs of Yeet';"));
             Assert.Equal("Tier Maker", SettingsRepository.Get(db, "keeper_source"));
+
+            // The MMR on screen is the Tier Maker's effective MMR (1510), not the Contracts
+            // sheet's current MMR (1505), which is still last season's number.
+            Assert.Equal(1510, db.ExecuteScalar<double>(
+                "SELECT current_mmr FROM player_pool WHERE player_name = '6 lbs of Yeet';"));
+            // Someone only the Tier Maker knows about gets an MMR too, rather than a blank.
+            Assert.Equal(1100, db.ExecuteScalar<double>(
+                "SELECT current_mmr FROM player_pool WHERE player_name = 'Unsigned Prospect';"));
+            // And the tier is the Tier Maker's.
+            Assert.Equal("Prospect", db.ExecuteScalar<string>(
+                """
+                SELECT t.name FROM player_pool pp JOIN tiers t ON t.tier_id = pp.tier_id
+                WHERE pp.player_name = 'Unsigned Prospect';
+                """));
         }
         finally
         {

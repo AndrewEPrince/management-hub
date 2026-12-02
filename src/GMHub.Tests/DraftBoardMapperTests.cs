@@ -127,11 +127,11 @@ public class DraftBoardMapperTests
     public void Parse_KeepsATierTheAppDoesNotKnowRatherThanDroppingThePick()
     {
         var (rows, _) = DraftBoardMapper.Parse([
-            Header, Row("Major", "1", "1", "Krakens", "RSC1", "flash.")]);
+            Header, Row("Platinum", "1", "1", "Krakens", "RSC1", "flash.")]);
 
         var r = Assert.Single(rows);
         Assert.Null(r.Tier);
-        Assert.Equal("Major", r.TierText);
+        Assert.Equal("Platinum", r.TierText);
     }
 
     [Fact]

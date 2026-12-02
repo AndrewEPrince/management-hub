@@ -6,6 +6,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&display=swap" />
   <link rel="stylesheet" href="styles/base.css" />
+  <link rel="stylesheet" href="styles/longlist.css" />
 </head>
 <body>
   <div id="app-shell">
@@ -14,16 +15,20 @@
       <span id="bridge-status">connecting…</span>
       <span id="sync-status"></span>
       <button id="update-notice" hidden></button>
+      <span class="status-sp"></span>
+      <span id="auth-box"></span>
     </div>
     <nav id="main-nav">
-      <button data-view="roster" class="active">Roster Planner</button>
+      <button data-group="planner" class="active">Roster Planner</button>
       <button data-group="offseason">Off Season</button>
       <button data-view="players">Players</button>
       <button data-view="season">Season</button>
       <button data-view="settings">Settings</button>
     </nav>
-    <nav id="sub-nav" hidden>
-      <button data-view="trade">Trade</button>
+    <nav id="sub-nav">
+      <button data-view="roster" class="active">Teams</button>
+      <button data-view="longlist" hidden>Longlist</button>
+      <button data-view="trade" hidden>Trade</button>
       <button data-view="board">Trade Board</button>
       <button data-view="tryout">Tryouts</button>
       <button data-view="draft">Draft</button>
@@ -32,6 +37,10 @@
     <div id="content">
       <section id="view-roster" class="view active">
         <div id="roster-content"></div>
+      </section>
+
+      <section id="view-longlist" class="view">
+        <div id="longlist-content"></div>
       </section>
 
       <section id="view-trade" class="view">
@@ -102,11 +111,11 @@
         </div>
 
         <div class="set-block">
-          <h2>Preseason</h2>
-          <p class="set-hint">While the Tier Maker is being rebuilt for the new season, keeper rounds, tiers and effective MMR come from the Contracts sheet's Count/Keeper tab instead. The Tier Maker isn't read at all when this is on.</p>
+          <h2>Off season</h2>
+          <p class="set-hint">Check this once the Tier Maker has next season's numbers: each player's keeper round, tier and MMR then come from the Tier Maker. Left unchecked, everything stays with the Contracts sheet and the Tier Maker isn't read at all.</p>
           <label class="checkline">
-            <input type="checkbox" id="tiermaker-outdated" />
-            <span>Tier Maker is outdated — use Contracts · Count/Keeper</span>
+            <input type="checkbox" id="offseason" />
+            <span>Off season — use the Tier Maker</span>
           </label>
           <div id="flags-result"></div>
         </div>

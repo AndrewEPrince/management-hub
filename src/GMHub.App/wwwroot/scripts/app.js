@@ -11,6 +11,8 @@ import { loadDraftView } from "./draft.js";
 import { stopWatch } from "./draftwatch.js";
 import { checkForUpdate } from "./updates.js";
 import { loadInvitesView } from "./invites.js";
+import { loadLonglistView } from "./longlist.js";
+import { loadAuth, onAuthChanged } from "./auth.js";
 
 const statusEl = document.getElementById("bridge-status");
 const versionEl = document.getElementById("app-version");
@@ -35,6 +37,7 @@ async function checkBridge() {
  */
 const LOADERS = {
   roster: loadRosterView,
+  longlist: loadLonglistView,
   trade: loadTradeView,
   board: loadBoardView,
   players: loadPlayersView,
@@ -52,10 +55,15 @@ const LOADERS = {
 };
 
 /** Top-level entries that open a second row rather than a view of their own. */
-const GROUPS = { offseason: ["trade", "board", "tryout", "draft", "invites"] };
+const GROUPS = {
+  // The longlist feeds the planner — players are scouted there and sent on to a team's
+  // shortlist — so the two live under one heading rather than as unrelated tabs.
+  planner: ["roster", "longlist"],
+  offseason: ["trade", "board", "tryout", "draft", "invites"],
+};
 
 /** Where each group was left, so coming back doesn't dump you on the first tab every time. */
-const lastInGroup = { offseason: "trade" };
+const lastInGroup = { planner: "roster", offseason: "trade" };
 
 let currentView = "roster";
 
@@ -83,8 +91,11 @@ async function show(view) {
 
   const sub = document.getElementById("sub-nav");
   sub.hidden = !group;
-  sub.querySelectorAll("button").forEach((b) =>
-    b.classList.toggle("active", b.dataset.view === view));
+  // One second row serves every group, showing only the open group's own tabs.
+  sub.querySelectorAll("button").forEach((b) => {
+    b.hidden = !group || !GROUPS[group].includes(b.dataset.view);
+    b.classList.toggle("active", b.dataset.view === view);
+  });
 
   document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
   document.getElementById(`view-${view}`)?.classList.add("active");
@@ -118,9 +129,13 @@ onSyncFinished(() => {
   if (activeView() === "season") loadSeasonView();
 });
 
+// Logging in or out changes whose scouting the longlist shows as "mine".
+onAuthChanged(() => { if (activeView() === "longlist") loadLonglistView(); });
+
 checkBridge();
+loadAuth();
 checkForUpdate();
 wireNav();
-loadRosterView();
+show("roster");
 loadSyncState();
 

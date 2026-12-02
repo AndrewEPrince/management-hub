@@ -360,6 +360,14 @@ public static class StandingsRepository
         public long? Saves { get; set; }
         public long? Mmr { get; set; }
         public long FromRoster { get; set; }
+
+        /// <summary>
+        /// The team, or teams, the stat line covers, exactly as the sheet gives it. When it
+        /// lists more than one ("Forge Defenders / Kirin") the numbers are the player's whole
+        /// season in that tier — the sheet does not split them by team, so neither can the
+        /// app, and the screen says so rather than passing them off as games for this team.
+        /// </summary>
+        public string? StatTeams { get; set; }
     }
 
     /// <summary>
@@ -391,7 +399,8 @@ public static class StandingsRepository
                 -- A past season has no roster to read, so it is whoever played.
                 SELECT s.rsc_id, s.player_name
                 FROM player_stats s
-                WHERE @includeRoster = 0 AND s.season = @season AND s.team = @team COLLATE NOCASE
+                WHERE @includeRoster = 0 AND s.season = @season
+                  AND instr(lower(' / ' || s.team || ' / '), lower(' / ' || @team || ' / ')) > 0
             )
             SELECT COALESCE(ps.player_name, sq.player_name) AS PlayerName,
                    sq.rsc_id AS RscId,
@@ -400,11 +409,17 @@ public static class StandingsRepository
                    ps.wins AS Wins, ps.losses AS Losses, ps.win_pct AS WinPct,
                    ps.goals AS Goals, ps.assists AS Assists, ps.saves AS Saves,
                    pool.current_mmr AS Mmr,
-                   CASE WHEN ps.rsc_id IS NULL THEN 1 ELSE 0 END AS FromRoster
+                   CASE WHEN ps.rsc_id IS NULL THEN 1 ELSE 0 END AS FromRoster,
+                   ps.team AS StatTeams
             FROM squad sq
+            -- A player who changed teams inside a tier has ONE stat line for the season, and
+            -- the sheet names every team on it: "Forge Defenders / Kirin". Matching the team
+            -- name exactly missed that line altogether, so a traded player showed as never
+            -- having played. The team is looked for as one of the names in the list — whole
+            -- names only, so "Kirin" does not match a team called "Kirin Tor".
             LEFT JOIN player_stats ps
                    ON ps.rsc_id = sq.rsc_id AND ps.season = @season
-                  AND ps.team = @team COLLATE NOCASE
+                  AND instr(lower(' / ' || ps.team || ' / '), lower(' / ' || @team || ' / ')) > 0
             LEFT JOIN sbv_snapshots sbv
                    ON sbv.rsc_id = sq.rsc_id AND sbv.season = @season
             LEFT JOIN player_pool pool ON pool.rsc_id = sq.rsc_id

@@ -239,6 +239,13 @@ function roster() {
   // counting stats are zero rather than unknown — a dash would suggest the number is missing
   // and might be something else, where 0 says what is actually true.
   const yetToPlay = (p) => p.fromRoster === 1;
+
+  // A player who changed teams inside the tier has one stat line covering all of them. The
+  // numbers are their whole season, so the row names the other team(s) rather than letting
+  // 61 games read as 61 games for this one.
+  const shared = (p) => (p.statTeams ?? "").includes(" / ");
+  const otherTeams = (p) => p.statTeams.split(" / ")
+    .filter((t) => t.trim().toLowerCase() !== String(selected?.team ?? "").toLowerCase()).join(", ");
   const num = (p, v) => (yetToPlay(p) ? "0" : v == null ? none : fmt(v, 0));
   const sbv = (p) => (yetToPlay(p) ? "0" : p.sbv == null ? none : fmt(p.sbv, 1));
   const record = (p) => (yetToPlay(p)
@@ -274,7 +281,10 @@ function roster() {
         ${players.map((p) => `
           ${p.rscId
             ? `<button class="c nm ell sq-open" data-rsc="${escapeHtml(p.rscId)}"
-                       title="Open ${escapeHtml(p.playerName)}'s profile">${escapeHtml(p.playerName)}</button>`
+                       title="${shared(p)
+                         ? `Season total across ${escapeHtml(p.statTeams)} — the sheet does not split it by team`
+                         : `Open ${escapeHtml(p.playerName)}'s profile`}">${escapeHtml(p.playerName)}${
+                         shared(p) ? `<span class="sq-multi">+ ${escapeHtml(otherTeams(p))}</span>` : ""}</button>`
             : `<div class="c nm ell" title="${escapeHtml(p.playerName)}">${escapeHtml(p.playerName)}</div>`}
           <div class="c r sbv${yetToPlay(p) ? " zero" : ""}">${sbv(p)}</div>
           <div class="c r dim">${p.mmr == null ? none : fmt(p.mmr, 0)}</div>

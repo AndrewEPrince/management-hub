@@ -145,17 +145,30 @@ export async function selectTier(tierId) {
 
 /// Refreshes the rail's counts (shortlist size changed) without losing the selection.
 export async function refreshRailCounts() {
+  let fresh;
   try {
-    const fresh = await call("roster.get");
-    view = fresh;
-    const list = container.querySelector(".rail-list");
-    if (list) {
-      list.innerHTML = view.tiers.map(railItem).join("");
-      list.querySelectorAll(".rail-item").forEach((btn) => {
-        btn.addEventListener("click", () => selectTier(Number(btn.dataset.tier)));
-      });
-    }
-  } catch { /* the pane still shows correct data; a stale count is not worth an error */ }
+    // DESTRUCTURED, like the load above: roster.get answers { view, hasLeagueData }, and
+    // assigning that whole reply to `view` put the wrapper where the view belongs. From then
+    // on view.tiers was undefined, so this function threw into its own catch and the rail
+    // never updated — and worse, `view` stayed broken, so the next team you clicked threw
+    // before the pane could re-render and the planner went dead until you left the tab and
+    // came back, which reloads it.
+    ({ view: fresh } = await call("roster.get"));
+  } catch {
+    // A failed read leaves the previous view in place: the pane still shows correct data,
+    // and a stale count is not worth breaking the screen over.
+    return;
+  }
+
+  view = fresh;
+
+  const list = container.querySelector(".rail-list");
+  if (!list) return;
+
+  list.innerHTML = view.tiers.map(railItem).join("");
+  list.querySelectorAll(".rail-item").forEach((btn) => {
+    btn.addEventListener("click", () => selectTier(Number(btn.dataset.tier)));
+  });
 }
 
 export function currentTier() {

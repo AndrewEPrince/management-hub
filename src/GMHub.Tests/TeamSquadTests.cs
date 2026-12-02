@@ -158,4 +158,62 @@ public class TeamSquadTests : IDisposable
 
         Assert.Equal("Mine", Assert.Single(squad).PlayerName);
     }
+
+    /// <summary>
+    /// A player traded inside a tier has one stat line for the season, and the sheet names
+    /// every team on it. Matching the team name exactly missed the line, so a traded player
+    /// with 61 games showed as never having played.
+    /// </summary>
+    [Fact]
+    public void ATradedPlayersStatsAreFound_UnderTheTeamListTheSheetGives()
+    {
+        OnRoster("RSC1", "parka");
+        Played("RSC1", "parka", Current, 61, 39, 22, team: $"Forge Defenders / {Team}");
+
+        var p = Assert.Single(StandingsRepository.TeamPlayers(_db, Current, Team, Current));
+
+        Assert.Equal(61, p.GamesPlayed);
+        Assert.Equal(0, p.FromRoster);
+        // Kept as the sheet gave it, so the screen can say the line covers both teams.
+        Assert.Equal($"Forge Defenders / {Team}", p.StatTeams);
+    }
+
+    [Fact]
+    public void TheTeamCanSitAnywhereInTheList()
+    {
+        OnRoster("RSC1", "First");
+        OnRoster("RSC2", "Middle");
+        OnRoster("RSC3", "Last");
+        Played("RSC1", "First", Current, 10, 5, 5, team: $"{Team} / Krakens");
+        Played("RSC2", "Middle", Current, 10, 5, 5, team: $"Krakens / {Team} / Hydras");
+        Played("RSC3", "Last", Current, 10, 5, 5, team: $"Krakens / {Team}");
+
+        var squad = StandingsRepository.TeamPlayers(_db, Current, Team, Current);
+
+        Assert.All(squad, p => Assert.Equal(10, p.GamesPlayed));
+    }
+
+    /// <summary>Whole names only: a team is not found inside a longer team's name.</summary>
+    [Fact]
+    public void ATeamWhoseNameContainsThisOneIsNotAMatch()
+    {
+        OnRoster("RSC1", "Here");
+        Played("RSC1", "Here", Current, 10, 5, 5, team: $"{Team} Reserves / Krakens");
+
+        var p = Assert.Single(StandingsRepository.TeamPlayers(_db, Current, Team, Current));
+
+        Assert.Null(p.GamesPlayed);
+        Assert.Equal(1, p.FromRoster);
+    }
+
+    [Fact]
+    public void APastSeasonsSquadIncludesSomeoneWhoWasTradedInOrOut()
+    {
+        Played("RSC1", "Stayed", "S26", 40, 20, 20);
+        Played("RSC2", "Passed through", "S26", 30, 15, 15, team: $"Krakens / {Team}");
+
+        var past = StandingsRepository.TeamPlayers(_db, "S26", Team, Current);
+
+        Assert.Equal(["Stayed", "Passed through"], past.Select(p => p.PlayerName));
+    }
 }

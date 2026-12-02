@@ -128,6 +128,72 @@ public partial class MainWindow : Window
         => args.ValueKind == JsonValueKind.Object
            && args.TryGetProperty("showAll", out var v) && v.ValueKind == JsonValueKind.True;
 
+    private static string OwnFranchise(SqliteConnection connection)
+        => SettingsRepository.Get(connection, "own_franchise_name")
+           ?? throw new InvalidOperationException("No franchise selected in Settings.");
+
+    private const string DiscordUserIdKey = "discord_user_id";
+    private const string DiscordUserNameKey = "discord_user_name";
+
+    /// <summary>
+    /// The key this copy of the app files ratings under: the logged-in Discord user's id, which
+    /// stays the same when they change their name, or "You" while nobody is logged in.
+    /// </summary>
+    private static string ScoutName(SqliteConnection connection)
+        => SettingsRepository.Get(connection, DiscordUserIdKey) is { Length: > 0 } id
+            ? id : LonglistRepository.LocalScout;
+
+    private static object AuthState(SqliteConnection connection) => new
+    {
+        loggedIn = SettingsRepository.Get(connection, DiscordUserIdKey) is { Length: > 0 },
+        name = SettingsRepository.Get(connection, DiscordUserNameKey)
+    };
+
+    private static object LonglistState(SqliteConnection connection)
+    {
+        var franchise = SettingsRepository.Get(connection, "own_franchise_name");
+        if (franchise is null) return new { franchiseName = (string?)null, entries = Array.Empty<object>() };
+
+        var me = ScoutName(connection);
+        var list = LonglistRepository.List(connection, franchise);
+        return new
+        {
+            franchiseName = franchise,
+            scout = me,
+            categories = LonglistRepository.Categories.Select(c => c.Key),
+            entries = list.Select(e =>
+            {
+                var mine = e.Sheets.FirstOrDefault(s => s.Scout == me);
+                return new
+                {
+                    entryId = e.EntryId,
+                    rscId = e.RscId,
+                    playerName = e.PlayerName,
+                    designation = e.Designation,
+                    priority = e.Priority != 0,
+                    targetRound = e.TargetRound,
+                    mmr = e.Mmr,
+                    tier = e.Tier,
+                    tierRank = e.TierRank,
+                    keeperRound = e.KeeperRound,
+                    contractStatus = e.ContractStatus,
+                    onShortlist = e.OnShortlist != 0,
+                    scores = e.Scores,
+                    overall = e.Overall,
+                    adjustedScores = e.AdjustedScores,
+                    adjustedOverall = e.AdjustedOverall,
+                    scoutCount = e.ScoutCount,
+                    // Only this scout's own sheet goes to the scouting screen. Nobody is shown
+                    // another scout's numbers while they rate, so they cannot anchor on them.
+                    myRatings = mine?.Ratings ?? new long?[LonglistRepository.Categories.Length],
+                    myNote = mine?.Note,
+                    notes = e.Sheets.Where(s => !string.IsNullOrWhiteSpace(s.Note))
+                        .Select(s => new { scout = s.ScoutName, note = s.Note })
+                };
+            })
+        };
+    }
+
     /// <param name="showAll">
     /// Include the baseline roster, not just players drafted since tracking began. Needed when
     /// the app is set up AFTER a draft has already run: everyone is then baseline, the picks
@@ -286,11 +352,39 @@ public partial class MainWindow : Window
                 "SELECT ti.name AS Name, td.cap AS Cap FROM tiers ti LEFT JOIN tier_defs td ON td.tier_id = ti.tier_id WHERE ti.tier_id = @tierId;",
                 new { tierId });
 
+            var entries = ShortlistRepository.List(connection, franchise, tierId, sbvSeason);
+
+            // What the longlist holds on each shortlisted player — the round, the scores and
+            // the scouts' notes — so the judgement made there is in front of you where the
+            // ranking happens. Matched the way the two lists both identify a player: by RSC
+            // ID, or by name for someone typed in by hand. Keyed by shortlist entry id.
+            var longlist = LonglistRepository.List(connection, franchise)
+                .ToDictionary(l => l.RscId ?? l.PlayerName);
+            var scouting = entries
+                .Where(e => longlist.ContainsKey(e.RscId ?? e.PlayerName))
+                .ToDictionary(e => e.EntryId.ToString(), e =>
+                {
+                    var l = longlist[e.RscId ?? e.PlayerName];
+                    return (object)new
+                    {
+                        targetRound = l.TargetRound,
+                        designation = l.Designation,
+                        priority = l.Priority != 0,
+                        // The adjusted figures: the same ones the longlist shows by default.
+                        scores = l.AdjustedScores,
+                        overall = l.AdjustedOverall,
+                        scoutCount = l.ScoutCount,
+                        notes = l.Sheets.Where(s => !string.IsNullOrWhiteSpace(s.Note))
+                            .Select(s => new { scout = s.ScoutName, note = s.Note })
+                    };
+                });
+
             return Task.FromResult<object?>(new
             {
                 franchiseName = franchise,
                 tierId,
                 tierName = (string)tier.Name,
+                scouting,
                 cap = (double?)tier.Cap,
                 sbvSeason,
                 sbvSeasonsLoaded = SettingsRepository.Get(connection, "sbv_seasons_loaded"),
@@ -302,7 +396,7 @@ public partial class MainWindow : Window
                     .GroupBy(p => p.Round)
                     .OrderBy(g => g.Key)
                     .ToDictionary(g => g.Key.ToString(), g => g.Count()),
-                entries = ShortlistRepository.List(connection, franchise, tierId, sbvSeason)
+                entries
             });
         });
 
@@ -854,6 +948,180 @@ public partial class MainWindow : Window
             return Task.FromResult<object?>(new { ok = true, state = InvitesState(connection, ShowAll(args)) });
         });
 
+        // ---- who is using the app ----
+
+        _router.On("auth.get", _ =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            return Task.FromResult<object?>(AuthState(connection));
+        });
+
+        _router.On("auth.login", async _ =>
+        {
+            // No connection is held open while the browser is: this can take minutes.
+            var user = await DiscordLogin.LoginAsync(DiscordLogin.ClientId, CancellationToken.None);
+
+            using var db = new SqliteConnection(AppConfig.ConnectionString);
+            db.Open();
+            // Only the id and name are kept. That is the whole of "staying logged in": the app
+            // remembers who it was told you are until you log out.
+            SettingsRepository.Set(db, DiscordUserIdKey, user.Id);
+            SettingsRepository.Set(db, DiscordUserNameKey, user.Name);
+            LonglistRepository.NameScout(db, user.Id, user.Name);
+            LonglistRepository.ClaimLocalRatings(db, user.Id);
+            return AuthState(db);
+        });
+
+        _router.On("auth.logout", _ =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            // Ratings already made stay filed under that person; logging out only stops new
+            // ones being attributed to them.
+            SettingsRepository.Set(connection, DiscordUserIdKey, "");
+            SettingsRepository.Set(connection, DiscordUserNameKey, "");
+            return Task.FromResult<object?>(AuthState(connection));
+        });
+
+        // ---- longlist ----
+        //
+        // Every change answers with the whole list again. It is small, and the scores on a
+        // card are worked out from every scout's ratings, so handing back the fresh list is
+        // simpler and safer than having the page redo that arithmetic and drift from it.
+
+        _router.On("longlist.get", _ =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            return Task.FromResult<object?>(LonglistState(connection));
+        });
+
+        _router.On("longlist.add", args =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            var name = (args.GetProperty("playerName").GetString() ?? "").Trim();
+            if (name.Length == 0) return Task.FromResult<object?>(new { added = false });
+
+            string? rscId;
+            if (args.TryGetProperty("rscId", out var r) && r.ValueKind == JsonValueKind.String)
+            {
+                rscId = r.GetString();
+            }
+            else
+            {
+                // A typed name links to the pool only when exactly one player has it — the
+                // same rule the tryouts use, for the same reason.
+                var matches = connection.Query<string>(
+                    "SELECT rsc_id FROM player_pool WHERE player_name = @name COLLATE NOCASE LIMIT 2;",
+                    new { name }).ToList();
+                rscId = matches.Count == 1 ? matches[0] : null;
+            }
+
+            var added = LonglistRepository.Add(connection, OwnFranchise(connection), rscId, name);
+            return Task.FromResult<object?>(new { added, state = LonglistState(connection) });
+        });
+
+        _router.On("longlist.remove", args =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            LonglistRepository.Remove(connection, args.GetProperty("entryId").GetInt64());
+            return Task.FromResult<object?>(new { state = LonglistState(connection) });
+        });
+
+        _router.On("longlist.setDesignation", args =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            LonglistRepository.SetDesignation(
+                connection, args.GetProperty("entryId").GetInt64(),
+                args.TryGetProperty("designation", out var d) && d.ValueKind == JsonValueKind.String
+                    ? d.GetString() : null);
+            return Task.FromResult<object?>(new { state = LonglistState(connection) });
+        });
+
+        // A player's record, for the right-hand side of the scouting view.
+        _router.On("longlist.history", args =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            var rscId = args.GetProperty("rscId").GetString() ?? "";
+            var seasons = PlayerHistoryRepository.Seasons(connection, rscId);
+            return Task.FromResult<object?>(new
+            {
+                seasons,
+                average = PlayerHistoryRepository.Average(seasons)
+            });
+        });
+
+        _router.On("longlist.setPriority", args =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            LonglistRepository.SetPriority(
+                connection, args.GetProperty("entryId").GetInt64(),
+                args.GetProperty("priority").GetBoolean());
+            return Task.FromResult<object?>(new { state = LonglistState(connection) });
+        });
+
+        _router.On("longlist.setRound", args =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            LonglistRepository.SetTargetRound(
+                connection, args.GetProperty("entryId").GetInt64(),
+                args.TryGetProperty("round", out var r) && r.ValueKind == JsonValueKind.Number
+                    ? r.GetInt64() : null);
+            return Task.FromResult<object?>(new { state = LonglistState(connection) });
+        });
+
+        _router.On("longlist.setRating", args =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            LonglistRepository.SetRating(
+                connection, args.GetProperty("entryId").GetInt64(), ScoutName(connection),
+                args.GetProperty("category").GetString() ?? "",
+                args.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.Number
+                    ? v.GetInt64() : null);
+            return Task.FromResult<object?>(new { state = LonglistState(connection) });
+        });
+
+        _router.On("longlist.setNote", args =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            LonglistRepository.SetNote(
+                connection, args.GetProperty("entryId").GetInt64(), ScoutName(connection),
+                args.TryGetProperty("note", out var n) ? n.GetString() : null);
+            return Task.FromResult<object?>(new { state = LonglistState(connection) });
+        });
+
+        _router.On("longlist.toShortlist", args =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            var franchise = OwnFranchise(connection);
+            var entryId = args.GetProperty("entryId").GetInt64();
+            var entry = LonglistRepository.List(connection, franchise).FirstOrDefault(e => e.EntryId == entryId);
+            if (entry is null) return Task.FromResult<object?>(new { ok = false, reason = "not on the longlist" });
+
+            // A shortlist belongs to one tier's team, and the pool is the only thing that says
+            // which tier a player is in. Someone typed in by hand has none, and guessing would
+            // file them under a team they cannot play for.
+            if (entry.TierId is null)
+                return Task.FromResult<object?>(new { ok = false, reason = "not in the player pool, so there is no tier to file them under" });
+
+            var added = ShortlistRepository.Add(
+                connection, franchise, (int)entry.TierId.Value, entry.RscId, entry.PlayerName, placed: false);
+            return Task.FromResult<object?>(new
+            {
+                ok = true, added, tier = entry.Tier, name = entry.PlayerName, state = LonglistState(connection)
+            });
+        });
+
         _router.On("tryout.get", args =>
         {
             using var connection = new SqliteConnection(AppConfig.ConnectionString);
@@ -948,6 +1216,10 @@ public partial class MainWindow : Window
             }
 
             TryoutRepository.AddParticipant(connection, sessionId, name, rscId);
+            // Anyone brought to a tryout is someone the franchise is looking at, so they go
+            // on the longlist too. Already being there is fine and changes nothing.
+            if (SettingsRepository.Get(connection, "own_franchise_name") is { } ownFranchise)
+                LonglistRepository.Add(connection, ownFranchise, rscId, name);
             var rounds = TryoutRepository.Regenerate(connection, sessionId);
             return Task.FromResult<object?>(new { ok = true, rounds });
         });

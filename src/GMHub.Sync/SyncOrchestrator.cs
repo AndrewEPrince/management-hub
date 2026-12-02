@@ -363,7 +363,10 @@ public sealed class SyncOrchestrator(
 
             PlayerPoolRepository.ApplyTierMaker(connection, tx, tmPlayers.Select(p =>
                 new TierMakerRow(p.RscId, p.PlayerName, p.BaseMmr, p.EffectiveMmr, (int?)p.Tier,
-                    p.KeeperRound, p.CountRound)), syncedAt);
+                    p.KeeperRound, p.CountRound)), syncedAt,
+                // Only a current Tier Maker may replace the MMR on screen. Count/Keeper is
+                // the previous tiering, so its MMR would be a step backwards.
+                mmrIsCurrent: !options.TierMakerOutdated);
             tx.Commit();
 
             // Recorded so the UI can state which tiering the keeper rounds came from.
