@@ -1,5 +1,5 @@
 <#
-  Builds the closed-alpha drop: one self-contained exe plus the league's Google key.
+  Builds the beta release: one self-contained exe plus the league's Google key.
 
   Self-contained (~160 MB) rather than framework-dependent (~6 MB) on purpose: testers
   don't have to install the .NET 8 Desktop Runtime first. WPF can't be trimmed, so the
@@ -19,13 +19,13 @@
   build is yours and unmodified.
 
   Usage:
-    .\build-alpha.ps1                              # exe only
-    .\build-alpha.ps1 -IncludeKey -IncludeSeed     # the full alpha drop
-    .\build-alpha.ps1 -SkipSigning                 # unsigned (CI, or no cert to hand)
+    .\build-beta.ps1                              # exe only
+    .\build-beta.ps1 -IncludeKey -IncludeSeed     # everything, for a named tester
+    .\build-beta.ps1 -SkipSigning                 # unsigned (CI, or no cert to hand)
 #>
 [CmdletBinding()]
 param(
-  [string]$OutDir = "artifacts\alpha",
+  [string]$OutDir = "artifacts\beta",
   [switch]$IncludeKey,
   [switch]$IncludeSeed,
   [string]$KeyPath = "$env:LOCALAPPDATA\GMHub\service-account.json",
@@ -126,7 +126,7 @@ if ($IncludeSeed) {
   Copy-Item $SeedPath (Join-Path $stage 'seed.db')
 }
 
-Copy-Item 'docs\ALPHA-README.txt' (Join-Path $stage 'READ ME FIRST.txt')
+Copy-Item 'docs\BETA-README.txt' (Join-Path $stage 'READ ME FIRST.txt')
 
 # The private key must never leave this machine. It lives outside the repo, so this should be
 # impossible — which is exactly why it is worth asserting: the failure mode is silent and the
@@ -147,7 +147,7 @@ if ($carriesKey) {
 }
 
 # if/else, not a ternary: this runs under Windows PowerShell 5.1, where `? :` is a parse error.
-if ($carriesKey) { $zipName = 'GM-Hub-alpha-WITH-KEY.zip' } else { $zipName = 'GM-Hub-alpha.zip' }
+if ($carriesKey) { $zipName = 'GM-Hub-beta-WITH-KEY.zip' } else { $zipName = 'GM-Hub-beta.zip' }
 $zip = Join-Path $OutDir $zipName
 Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal
 

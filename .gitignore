@@ -14,11 +14,11 @@ credentials.json
 *.p12
 *.key
 
-# Release artifacts. These are built, not source — the exe is ~160 MB, and the alpha drop
+# Release artifacts. These are built, not source — the exe is ~160 MB, and a tester build
 # bundles the service-account key and a database. They belong in GitHub Releases, not in git.
 artifacts/
 
-# Local databases, including seeds. Rebuilt with build-alpha.ps1.
+# Local databases, including seeds. Rebuilt with build-beta.ps1.
 *.db
 *.db-shm
 *.db-wal

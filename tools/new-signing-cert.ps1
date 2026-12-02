@@ -16,7 +16,7 @@
       once they have trusted the certificate.
     * It DOES stop the "unknown publisher" blank in the UAC / properties dialog.
 
-  The .pfx holds the PRIVATE KEY. It must never go in the repository, never go in the alpha
+  The .pfx holds the PRIVATE KEY. It must never go in the repository, never go in the release
   zip, and never be shared. Only the .cer (public half) is safe to hand out.
 
   Usage:

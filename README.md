@@ -33,8 +33,8 @@ dotnet test src/GMHub.Tests/GMHub.Tests.csproj
 To produce a release build:
 
 ```
-.\build-alpha.ps1                            # exe only
-.\build-alpha.ps1 -IncludeSeed               # with a starting database
+.\build-beta.ps1                            # exe only
+.\build-beta.ps1 -IncludeSeed               # with a starting database
 ```
 
 Builds are Authenticode-signed when a certificate exists — see `tools/new-signing-cert.ps1`.

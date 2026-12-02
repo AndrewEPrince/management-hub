@@ -93,12 +93,12 @@ public class PublisherVerificationTests
     /// test passes, and every update is silently refused forever.
     ///
     /// Only runs where a packaged build exists (it is not committed), so this passes locally after
-    /// build-alpha.ps1 and stays quiet elsewhere.
+    /// build-beta.ps1 and stays quiet elsewhere.
     /// </summary>
     [Fact]
     public void OurOwnPackagedBuild_IsAcceptedByThePinnedThumbprint()
     {
-        var packaged = RepoFile(Path.Combine("artifacts", "alpha", "GM Hub", "GMHub.App.exe"));
+        var packaged = RepoFile(Path.Combine("artifacts", "beta", "GM Hub", "GMHub.App.exe"));
         if (packaged is null) return;
 
         Assert.Null(PackageInstaller.VerifyPublisher(packaged, OurThumbprint));

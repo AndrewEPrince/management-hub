@@ -65,7 +65,7 @@ public class PackageInstallerTests : IDisposable
 
     /// <summary>
     /// The subtler version: a package that CONTAINS a key must not overwrite the local one. The
-    /// alpha zip really does ship with a key in it, so this is not hypothetical — installing one
+    /// tester zip really does ship with a key in it, so this is not hypothetical — installing one
     /// over a tester who had swapped in their own would silently switch which account they sync as.
     /// </summary>
     [Fact]

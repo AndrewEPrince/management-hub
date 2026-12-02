@@ -1,5 +1,5 @@
-GM HUB - closed alpha
-=====================
+GM HUB - beta
+=============
 
 WHAT IT IS
   A desktop tool for planning rosters, keepers and trades. It reads the league
@@ -87,6 +87,19 @@ WHAT WORKS
   Scouting card   - click a name in Roster Planner: tryout notes, the round you'd
                     take them, playstyle, and season history in one place. Flags
                     when keeping someone costs a dearer pick than you priced them.
+  Longlist        - under Roster Planner, beside Teams. Everyone you're watching,
+                    per tier, as cards. Scout a player from 1 to 10 on possession,
+                    defensive rotations, offensive rotations, personality and
+                    decision making, with a note, and their past seasons beside
+                    the sliders. Mark them Priority, Draft, Sign or DND, then
+                    send them to the shortlist - the ratings and note go along.
+                    Anyone you add to a tryout lands here on their own.
+  Discord sign-in - top right. Optional. Sign in once and it stays signed in
+                    until you log out. It only asks Discord who you are.
+  Updates         - the app checks for a new version when it opens and installs
+                    it in one click. Your Google key and your data are left alone.
+  Off season      - a tick in Settings. On: tiers, MMR and keeper rounds come from
+                    the Tier Maker. Off: they come from Contracts.
 
 
 WHAT ISN'T BUILT YET
