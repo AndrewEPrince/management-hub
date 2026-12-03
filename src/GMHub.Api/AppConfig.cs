@@ -10,10 +10,20 @@ namespace GMHub.App;
 
 public static class AppConfig
 {
-    private static readonly string AppDataDir = Path.Combine(
+    // Where this copy keeps its database and Google key. The desktop app uses the default.
+    // A host that keeps its data somewhere else — the GM Hub Server — says so once, as it
+    // starts, before anything reads these.
+    private static string AppDataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GMHub");
+    private static string DatabaseFileName = PackageInstaller.DatabaseFileName;
 
-    public static string DbPath => Path.Combine(AppDataDir, PackageInstaller.DatabaseFileName);
+    public static void UseDataFolder(string folder, string databaseFileName)
+    {
+        AppDataDir = folder;
+        DatabaseFileName = databaseFileName;
+    }
+
+    public static string DbPath => Path.Combine(AppDataDir, DatabaseFileName);
     public static string ConnectionString => $"Data Source={DbPath}";
 
     // Taken from PackageInstaller so the updater's protected-file list and the names the app
@@ -219,13 +229,17 @@ public static class AppConfig
     /// </summary>
     public const string UpdateRepo = "AndrewEPrince/management-hub";
 
-    /// <summary>The running build's version, from the assembly — never a hand-typed copy.</summary>
+    /// <summary>The running build's version, from the program that was started — never a
+    /// hand-typed copy, and not this library's own.</summary>
     public static string CurrentVersion =>
-        System.Reflection.Assembly.GetExecutingAssembly()
+        Running
             .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()
             ?.InformationalVersion.Split('+')[0]
-        ?? System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)
+        ?? Running.GetName().Version?.ToString(3)
         ?? "0.0.0";
+
+    private static System.Reflection.Assembly Running
+        => System.Reflection.Assembly.GetEntryAssembly() ?? System.Reflection.Assembly.GetExecutingAssembly();
 
     public const string InviteLinkKey = "invite_discord_link";
     public const string InviteGmKey = "invite_gm";

@@ -206,4 +206,18 @@ public class TryoutRepositoryTests : IDisposable
         Assert.Empty(TryoutRepository.Rotations(_db, id));
         Assert.Empty(TryoutRepository.Participants(_db, id));
     }
+
+    [Fact]
+    public void RenameSession_ChangesOnlyThatSessionsName()
+    {
+        var id = NewSession(RealSix);
+        var other = TryoutRepository.CreateSession(_db, "Tyrants of the Sea", "Other", null, "Rival", "2026-08-25");
+
+        TryoutRepository.RenameSession(_db, id, "Week 2 rerun", "2026-08-26");
+
+        var sessions = TryoutRepository.Sessions(_db, "Tyrants of the Sea");
+        Assert.Equal("Week 2 rerun", sessions.Single(s => s.SessionId == id).Name);
+        Assert.Equal("Other", sessions.Single(s => s.SessionId == other).Name);
+        Assert.Equal(6, TryoutRepository.Participants(_db, id).Count);
+    }
 }

@@ -88,6 +88,9 @@ button:disabled { opacity: 0.35; cursor: default; }
 /* ================= TWO-PANE ROSTER PLANNER ================= */
 #content { padding: 0; }
 #view-roster { height: 100%; }
+/* Passed on by the view's own container, or the rail and the team pane below cannot scroll
+   on their own and the whole page scrolls with them. */
+#roster-content { height: 100%; }
 
 .planner {
   /* Proportional rail so the layout keeps its ratio as the window grows, with a floor
@@ -850,6 +853,11 @@ button.bd-chip.player { font-weight: 400; }
 .bd-typeit select, .bd-typeit input { padding: 5px 8px; font-size: 12.5px; }
 /* ================= PLAYERS ================= */
 #view-players { height: 100%; }
+/* The tab's own container has to pass that height on. Without this the two panes below grow
+   to the full length of the player list — 30,000px for 1,300 players — and the whole page
+   scrolls: the column headings scroll away, and opening a profile leaves you wherever the
+   spreadsheet was scrolled to, far down a page that has just become much shorter. */
+#players-content { height: 100%; }
 .pv-shell { display: grid; grid-template-columns: minmax(250px, 19%) 1fr; height: 100%; }
 
 /* ---- left: filterable list ---- */
@@ -992,12 +1000,14 @@ span.pv-axisf { color: var(--faint); font-size: 9px; }
   text-transform: uppercase; letter-spacing: 0.06em; color: var(--faint);
   border-bottom: 1px solid var(--line); white-space: nowrap;
 }
-.pv-seasons th:first-child, .pv-seasons th:nth-child(2), .pv-seasons th:nth-child(3) { text-align: left; }
+/* Text columns read from the left. Marked by what they are, not where they sit: the order of
+   these columns can be changed. */
+.pv-seasons th:first-child, .pv-seasons th.pv-l { text-align: left; }
 .pv-seasons td {
   padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--line-soft);
   font-variant-numeric: tabular-nums;
 }
-.pv-seasons td:first-child, .pv-seasons td:nth-child(2) { text-align: left; color: var(--text); }
+.pv-seasons td:first-child, .pv-seasons td.pv-tier { text-align: left; color: var(--text); }
 .pv-seasons td.pv-team {
   text-align: left; color: var(--faint); max-width: 190px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -1051,8 +1061,9 @@ button.tb-th {
   border: none; border-bottom: 1px solid var(--line); border-radius: 0;
   font-family: inherit; cursor: pointer; white-space: nowrap;
 }
-button.tb-th:first-child, button.tb-th:nth-child(2), button.tb-th:nth-child(6),
-button.tb-th:nth-child(7), button.tb-th:nth-child(8) { text-align: left; }
+/* Text columns read from the left. Marked on the heading itself, not by position, because
+   which column sits where is the user's to change. */
+button.tb-th.t { text-align: left; }
 button.tb-th:hover { color: var(--text); }
 button.tb-th.on { color: var(--accent); }
 button.tb-th i { font-style: normal; margin-left: 3px; }
@@ -1077,11 +1088,9 @@ button.tb-td.name:hover { color: var(--accent); }
   border-radius: 7px; padding: 0 5px; margin-left: 5px; vertical-align: 1px;
 }
 
-/* Striping the whole row across a CSS grid needs the cells to agree on parity. */
-.tb-grid > *:nth-child(20n+21), .tb-grid > *:nth-child(20n+22), .tb-grid > *:nth-child(20n+23),
-.tb-grid > *:nth-child(20n+24), .tb-grid > *:nth-child(20n+25), .tb-grid > *:nth-child(20n+26),
-.tb-grid > *:nth-child(20n+27), .tb-grid > *:nth-child(20n+28), .tb-grid > *:nth-child(20n+29),
-.tb-grid > *:nth-child(20n+30) { background: #11161b; }
+/* Row shading is done further down, by a class each cell carries (.tb-td.odd). A rule here
+   used to shade cells by counting their position, written when the table had ten columns;
+   at twenty-one it painted a scatter of dark cells over the real stripes. */
 /* tier-hub extras */
 .tb-find {
   margin-left: auto; width: 170px; padding: 4px 8px; font-size: 11.5px;
@@ -1339,6 +1348,27 @@ button.iv-copy.ok { color: var(--ok); border-color: var(--ok); }
 #view-tryout { padding: 16px 20px 24px; }
 
 .ty-bar { display: flex; align-items: center; gap: 9px; padding-bottom: 14px; }
+.ty-wrap { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 18px; align-items: start; }
+.ty-tiers { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 0; }
+.ty-tier { display: flex; flex-direction: column; gap: 3px; }
+.ty-thead { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-bottom: 5px; margin-bottom: 3px; border-bottom: 1px solid var(--line-soft);
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); font-weight: 600; }
+button.ty-newbtn { font: inherit; font-size: 10.5px; letter-spacing: 0; text-transform: none; font-weight: 500;
+  padding: 2px 8px; border-radius: 4px; background: var(--raised); border: 1px solid var(--line);
+  color: var(--dim); cursor: pointer; }
+button.ty-newbtn:hover { color: var(--text); border-color: var(--accent); }
+button.ty-sess { font: inherit; font-size: 12.5px; text-align: left; padding: 5px 8px; border-radius: 4px;
+  background: none; border: 1px solid transparent; color: var(--dim); cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.ty-sess:hover { background: var(--raised); color: var(--text); }
+button.ty-sess.on { background: var(--raised); border-color: var(--line); color: var(--text); font-weight: 600; }
+.ty-tier .ty-none { padding: 4px 8px; }
+.ty-title { font-family: var(--serif); font-weight: 500; font-size: 21px; margin: 0; cursor: text;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ty-namein { font: inherit; font-size: 15px; padding: 5px 9px; min-width: 0; width: 280px; border-radius: 4px;
+  background: var(--raised); border: 1px solid var(--accent); color: var(--text); outline: none; }
+@media (max-width: 760px) { .ty-wrap { grid-template-columns: 1fr; } .ty-tiers { position: static; } }
 .ty-sp { flex: 1; }
 .ty-none { font-size: 12px; color: var(--faint); }
 .ty-rhead { display: flex; align-items: baseline; gap: 10px; margin-bottom: 11px; flex-wrap: wrap; }
@@ -1660,3 +1690,22 @@ button.sq-open:focus-visible { outline: 1px solid var(--accent); outline-offset:
 .pv-right { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .pv-right .pv-main { flex: 1; min-height: 0; }
 .pv-shell { min-height: 0; overflow: hidden; }
+/* The side list's own heading in profile mode, matching the "Pinned" heading above it. */
+.pv-listhead {
+  padding: 8px 11px 6px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--faint); font-weight: 600; border-bottom: 1px solid var(--line-soft);
+}
+.pv-seasons td.pv-rate { color: var(--accent); }
+
+/* A profile with only the chart, or only typical output, in its top row. */
+.pv-top.one { grid-template-columns: minmax(280px, 520px); }
+/* A season the player missed, when blank seasons are filled in. */
+.pv-seasons tr.pv-gap td { color: var(--faint); font-style: italic; }
+.pv-seasons tr.pv-gap td:first-child { font-style: normal; color: var(--dim); }
+.pv-seasons tr.pv-gap td:nth-child(2) { text-align: left; }
+
+/* A season-table column picked out to stand out. */
+.pv-seasons th.pv-strong { color: var(--text); }
+.pv-seasons td.pv-strong { font-weight: 700; color: var(--text); }
+
+button.pv-tab:disabled { opacity: 0.45; cursor: default; }

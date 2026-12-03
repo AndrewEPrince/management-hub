@@ -14,6 +14,19 @@ public sealed class WebMessageRouter
 
     public void On(string method, Func<JsonElement, Task<object?>> handler) => _handlers[method] = handler;
 
+    /// <summary>Whether anything answers to this name.</summary>
+    public bool Has(string method) => _handlers.ContainsKey(method);
+
+    /// <summary>
+    /// Runs one handler directly, for a host that has its own way of carrying requests and
+    /// replies (the server speaks HTTP, not WebView messages). Errors are thrown, not wrapped:
+    /// the host decides how to report them.
+    /// </summary>
+    public Task<object?> InvokeAsync(string method, JsonElement args)
+        => _handlers.TryGetValue(method, out var handler)
+            ? handler(args)
+            : throw new KeyNotFoundException($"unknown method: {method}");
+
     public async Task<BridgeResponse> DispatchAsync(string rawJson)
     {
         BridgeRequest request;

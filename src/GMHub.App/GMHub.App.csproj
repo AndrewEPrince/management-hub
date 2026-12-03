@@ -4,6 +4,7 @@
     <ProjectReference Include="..\GMHub.Core\GMHub.Core.csproj" />
     <ProjectReference Include="..\GMHub.Data\GMHub.Data.csproj" />
     <ProjectReference Include="..\GMHub.Sync\GMHub.Sync.csproj" />
+    <ProjectReference Include="..\GMHub.Api\GMHub.Api.csproj" />
   </ItemGroup>
 
   <ItemGroup>

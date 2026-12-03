@@ -94,6 +94,32 @@ public static class PlayerStatsRepository
             ORDER BY MAX(season_num) DESC;
             """).ToList();
 
+    /// <summary>
+    /// Sets IDR and RPV on stat lines that already exist. A rating for a player with no stat
+    /// line in that tier is dropped: there is no season of theirs to attach it to.
+    /// </summary>
+    /// <returns>How many stat lines were given a rating.</returns>
+    public static int ApplyRatings(
+        SqliteConnection connection, SqliteTransaction transaction, string season,
+        IEnumerable<(string RscId, int TierId, double? Idr, double? Rpv, double? Sbv)> ratings)
+        => connection.Execute(
+            """
+            UPDATE player_stats SET idr = @Idr, rpv = @Rpv, sbv = COALESCE(@Sbv, sbv)
+            WHERE rsc_id = @RscId AND season = @season AND tier_id = @TierId;
+            """,
+            ratings.Select(r => new { r.RscId, season, r.TierId, r.Idr, r.Rpv, r.Sbv }),
+            transaction);
+
+    /// <summary>Seasons that already carry IDR or RPV, so a sync can skip them.</summary>
+    public static IReadOnlyList<string> SeasonsWithRatings(SqliteConnection connection)
+        => connection.Query<string>(
+            """
+            SELECT season FROM player_stats
+            GROUP BY season
+            HAVING SUM(idr IS NOT NULL) > 0 OR SUM(rpv IS NOT NULL) > 0 OR SUM(sbv IS NOT NULL) > 0
+            ORDER BY MAX(season_num) DESC;
+            """).ToList();
+
     public static void DeleteSeason(SqliteConnection connection, string season)
         => connection.Execute("DELETE FROM player_stats WHERE season = @season;", new { season });
 

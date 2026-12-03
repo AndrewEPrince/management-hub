@@ -29,32 +29,103 @@ let heat = false;
  * information, and for the two round columns it would actively mislead, since round 1 is the
  * strongest player and a low-is-red scale would paint every elite keeper red.
  */
+/**
+ * One season block: the tier that season was played in, then that season's numbers. The
+ * first three (tier, SBV, GP) are the league's own tier-hub columns and are on by default;
+ * the rest are there to be switched on.
+ */
+function seasonCols(n, tierLabel, word) {
+  const group = `s${n}`, set = `${word[0].toUpperCase()}${word.slice(1)} season`;
+  const extra = (key, label, pick, kind, dp, w, heat) =>
+    ({ key: `${key}${n}`, label, pick: `${pick} (${word})`, kind, dp, w, group, set, heat, optional: true });
+  return [
+    { key: `latest${n}`, label: tierLabel, kind: "text", w: "104px", group, set },
+    { key: `sbv${n}`, label: "SBV", pick: `SBV (${word})`, kind: "num", dp: 1, w: "52px", group, set, heat: "sbv" },
+    extra("idr", "IDR", "IDR", "num", 1, "52px", "idr"),
+    extra("rpv", "RPV", "RPV", "num", 1, "52px", "rpv"),
+    extra("winPct", "W%", "Win %", "pct", 1, "56px", "swin"),
+    { key: `gp${n}`, label: "GP", pick: `GP (${word})`, kind: "num", dp: 0, w: "42px", group, set, heat: "gp" },
+    extra("goalsPg", "G/g", "Goals per game", "num", 2, "50px", "g"),
+    extra("assistsPg", "A/g", "Assists per game", "num", 2, "50px", "a"),
+    extra("savesPg", "Sv/g", "Saves per game", "num", 2, "52px", "sv"),
+  ];
+}
+
+// `set` names the group a column is listed under where columns are chosen. `optional` marks
+// one that is off unless chosen: the league's tier hubs do not carry it, so the default
+// layout stays the one a GM already recognises.
 const COLS = [
   { key: "pin", label: "", kind: "pin", w: "26px" },
   { key: "playerName", label: "Name", kind: "text", w: "minmax(130px,1.4fr)" },
-  { key: "baseMmr", label: "Base", kind: "num", dp: 0, w: "52px" },
-  { key: "effectiveMmr", label: "Eff", kind: "num", dp: 0, w: "52px" },
-  { key: "currentTier", label: "Current tier", kind: "text", w: "88px" },
-  { key: "countRound", label: "Cnt", kind: "num", dp: 0, w: "40px" },
-  { key: "keeperRound", label: "Kpr", kind: "num", dp: 0, w: "40px" },
-  { key: "franchise", label: "Franchise", kind: "text", w: "minmax(110px,1fr)" },
-  { key: "contractStatus", label: "Contract", kind: "text", w: "minmax(96px,1fr)" },
-  { key: "seasonsPlayed", label: "Szns", kind: "num", dp: 0, w: "46px", heat: "szns" },
-  { key: "careerWinPct", label: "Career W%", kind: "pct", dp: 2, w: "72px", heat: "cwin" },
-  { key: "careerSbv", label: "Career SBV", kind: "num", dp: 1, w: "74px", heat: "csbv" },
+  { key: "baseMmr", label: "Base", pick: "Base MMR", kind: "num", dp: 0, w: "52px", set: "Player" },
+  { key: "effectiveMmr", label: "Eff", pick: "Effective MMR", kind: "num", dp: 0, w: "52px", set: "Player" },
+  { key: "currentTier", label: "Current tier", kind: "text", w: "88px", set: "Player" },
+  { key: "countRound", label: "Cnt", pick: "Count round", kind: "num", dp: 0, w: "40px", set: "Player" },
+  { key: "keeperRound", label: "Kpr", pick: "Keeper round", kind: "num", dp: 0, w: "40px", set: "Player" },
+  { key: "franchise", label: "Franchise", kind: "text", w: "minmax(110px,1fr)", set: "Player" },
+  { key: "contractStatus", label: "Contract", kind: "text", w: "minmax(96px,1fr)", set: "Player" },
 
-  { key: "latest1", label: "Latest tier", kind: "text", w: "104px", group: "s1" },
-  { key: "sbv1", label: "SBV", kind: "num", dp: 1, w: "52px", group: "s1", heat: "sbv" },
-  { key: "gp1", label: "GP", kind: "num", dp: 0, w: "42px", group: "s1", heat: "gp" },
+  { key: "seasonsPlayed", label: "Szns", pick: "Seasons played", kind: "num", dp: 0, w: "46px", heat: "szns", set: "Career" },
+  { key: "careerWinPct", label: "Career W%", kind: "pct", dp: 2, w: "72px", heat: "cwin", set: "Career" },
+  { key: "careerSbv", label: "Career SBV", kind: "num", dp: 1, w: "74px", heat: "csbv", set: "Career" },
+  { key: "careerGoalsPg", label: "Avg G", pick: "Avg goals per game", kind: "num", dp: 2, w: "54px", heat: "g", set: "Career", optional: true },
+  { key: "careerAssistsPg", label: "Avg A", pick: "Avg assists per game", kind: "num", dp: 2, w: "54px", heat: "a", set: "Career", optional: true },
+  { key: "careerSavesPg", label: "Avg Sv", pick: "Avg saves per game", kind: "num", dp: 2, w: "56px", heat: "sv", set: "Career", optional: true },
+  { key: "careerShootingPct", label: "Avg Sh%", pick: "Avg shot %", kind: "pct", dp: 1, w: "62px", heat: "sh", set: "Career", optional: true },
 
-  { key: "latest2", label: "2nd tier", kind: "text", w: "104px", group: "s2" },
-  { key: "sbv2", label: "SBV", kind: "num", dp: 1, w: "52px", group: "s2", heat: "sbv" },
-  { key: "gp2", label: "GP", kind: "num", dp: 0, w: "42px", group: "s2", heat: "gp" },
-
-  { key: "latest3", label: "3rd tier", kind: "text", w: "104px", group: "s3" },
-  { key: "sbv3", label: "SBV", kind: "num", dp: 1, w: "52px", group: "s3", heat: "sbv" },
-  { key: "gp3", label: "GP", kind: "num", dp: 0, w: "42px", group: "s3", heat: "gp" },
+  ...seasonCols(1, "Latest tier", "latest"),
+  ...seasonCols(2, "2nd tier", "2nd"),
+  ...seasonCols(3, "3rd tier", "3rd"),
 ];
+
+// ---- which columns are shown, and in what order ----
+//
+// The pin and the name are fixed at the front: every row needs them, and they are how you
+// act on a row. Everything else can be shown, hidden and reordered. With no layout set the
+// table is the league's own tier-hub layout, which is what the desktop app shows.
+
+const FIXED = ["pin", "playerName"];
+let layout = null;                 // ordered keys of the movable columns shown; null = default
+const layoutListeners = new Set();
+
+const movable = () => COLS.filter((c) => !FIXED.includes(c.key));
+
+/** Every column that can be shown or hidden, with a name that tells the three SBVs apart. */
+export function columnChoices() {
+  return movable().map((c) => ({ key: c.key, label: c.pick ?? c.label, set: c.set ?? "Player" }));
+}
+
+/** The default layout: the league's tier-hub columns, in the league's order. */
+export function defaultColumns() {
+  return movable().filter((c) => !c.optional).map((c) => c.key);
+}
+
+/** The movable columns on screen now, left to right. */
+export function tableColumns() {
+  return layout ? [...layout] : defaultColumns();
+}
+
+/**
+ * Sets which movable columns show, and their order. Unknown keys are dropped and a key given
+ * twice counts once, so a layout saved by an older version cannot break the table. Pass null
+ * to go back to the default.
+ */
+export function setTableColumns(keys) {
+  const known = new Set(movable().map((c) => c.key));
+  layout = Array.isArray(keys) ? [...new Set(keys)].filter((k) => known.has(k)) : null;
+  for (const fn of layoutListeners) fn();
+}
+
+/** Called whenever the layout changes, so whoever drew the table can draw it again. */
+export function onColumnsChanged(fn) {
+  layoutListeners.add(fn);
+}
+
+/** The columns to draw: the fixed ones, then the chosen ones in the chosen order. */
+function activeCols() {
+  const byKey = new Map(COLS.map((c) => [c.key, c]));
+  return [...FIXED, ...tableColumns()].map((k) => byKey.get(k));
+}
 
 /**
  * Red → amber → green. Interpolating red straight to green passes through muddy grey at the
@@ -157,7 +228,11 @@ function cell(row, col) {
 }
 
 export function renderTable(list, pinned = new Set()) {
-  const grid = COLS.map((c) => c.w).join(" ");
+  const cols = activeCols();
+  const grid = cols.map((c) => c.w).join(" ");
+  // The grid has a floor so a full layout scrolls sideways rather than crushing its columns;
+  // a short layout does not need one and should not be stretched out to it.
+  const minWidth = cols.length >= 18 ? 1180 : Math.max(420, cols.length * 62);
 
   // Pinned players ride above the filtered rows and are never filtered out — the point of a
   // pin is to keep someone in view while you narrow everything else around them.
@@ -170,7 +245,7 @@ export function renderTable(list, pinned = new Set()) {
   const rowCells = (r, i) => {
     const stripe = i % 2 === 1 ? " odd" : "";
     const isPinned = pinIds.has(r.rscId);
-    return COLS.map((c) => {
+    return cols.map((c) => {
       const base = `tb-td${stripe}${isPinned ? " pinned" : ""}`;
       if (c.key === "pin") {
         return `<button class="${base} pin${isPinned ? " on" : ""}" data-pin="${r.rscId}"
@@ -207,10 +282,10 @@ export function renderTable(list, pinned = new Set()) {
       </div>
 
       <div class="tb-scroll">
-        <div class="tb-grid" style="grid-template-columns: ${grid}">
-          ${COLS.map((c) => `
-            <button class="tb-th${sortKey === c.key ? " on" : ""}" data-sort="${c.key}"
-                    title="${c.label ? `Sort by ${escapeHtml(c.label)}` : "Pinned"}">
+        <div class="tb-grid" style="grid-template-columns: ${grid}; min-width: ${minWidth}px">
+          ${cols.map((c) => `
+            <button class="tb-th${sortKey === c.key ? " on" : ""}${c.kind === "text" || c.kind === "pin" ? " t" : ""}" data-sort="${c.key}"
+                    title="${c.label ? `Sort by ${escapeHtml(c.pick ?? c.label)}` : "Pinned"}">
               ${escapeHtml(c.label)}${sortKey === c.key ? `<i>${sortDesc ? "▾" : "▴"}</i>` : ""}
             </button>`).join("")}
           ${body.map(rowCells).join("")}

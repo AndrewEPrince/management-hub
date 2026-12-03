@@ -47,6 +47,12 @@ public sealed class SeasonStat
     public long? Playmakers { get; set; }
     public long? Saviors { get; set; }
 
+    /// <summary>The season's ratings in this tier: SBV, and IDR and RPV from the RPV sheet.
+    /// Null where the league's sheets have no figure for that season.</summary>
+    public double? Sbv { get; set; }
+    public double? Idr { get; set; }
+    public double? Rpv { get; set; }
+
     /// <summary>Demos come as season totals only, so per-game is derived.</summary>
     public double? DemosInflictedPg => PerGame(DemosInflicted);
     public double? DemosTakenPg => PerGame(DemosTaken);
@@ -162,6 +168,33 @@ public sealed class TierHubRow
     public string? Tier3 { get; set; }
     public double? Sbv3 { get; set; }
     public long? Gp3 { get; set; }
+
+    // For each of those three seasons, from the tier the player played most in that season:
+    // IDR and RPV, the win rate, and goals, assists and saves per game.
+    public double? Idr1 { get; set; }
+    public double? Rpv1 { get; set; }
+    public double? WinPct1 { get; set; }
+    public double? GoalsPg1 { get; set; }
+    public double? AssistsPg1 { get; set; }
+    public double? SavesPg1 { get; set; }
+    public double? Idr2 { get; set; }
+    public double? Rpv2 { get; set; }
+    public double? WinPct2 { get; set; }
+    public double? GoalsPg2 { get; set; }
+    public double? AssistsPg2 { get; set; }
+    public double? SavesPg2 { get; set; }
+    public double? Idr3 { get; set; }
+    public double? Rpv3 { get; set; }
+    public double? WinPct3 { get; set; }
+    public double? GoalsPg3 { get; set; }
+    public double? AssistsPg3 { get; set; }
+    public double? SavesPg3 { get; set; }
+
+    // Across the player's whole career, weighted by games.
+    public double? CareerGoalsPg { get; set; }
+    public double? CareerAssistsPg { get; set; }
+    public double? CareerSavesPg { get; set; }
+    public double? CareerShootingPct { get; set; }
 }
 
 public static class PlayerProfileRepository
@@ -188,12 +221,28 @@ public static class PlayerProfileRepository
                        CASE WHEN SUM(COALESCE(wins, 0) + COALESCE(losses, 0)) > 0
                             THEN CAST(SUM(COALESCE(wins, 0)) AS REAL)
                                  / SUM(COALESCE(wins, 0) + COALESCE(losses, 0))
-                            END AS career_win_pct
+                            END AS career_win_pct,
+                       -- Career per-game output, weighted by games for the same reason. Shooting
+                       -- is every goal over every shot, which is what a career percentage means.
+                       SUM(goals_pg * games_played) / NULLIF(SUM(CASE WHEN goals_pg IS NOT NULL THEN games_played END), 0) AS career_goals_pg,
+                       SUM(assists_pg * games_played) / NULLIF(SUM(CASE WHEN assists_pg IS NOT NULL THEN games_played END), 0) AS career_assists_pg,
+                       SUM(saves_pg * games_played) / NULLIF(SUM(CASE WHEN saves_pg IS NOT NULL THEN games_played END), 0) AS career_saves_pg,
+                       CAST(SUM(CASE WHEN shots > 0 THEN goals END) AS REAL) / NULLIF(SUM(CASE WHEN shots > 0 THEN shots END), 0) AS career_shooting_pct
                 FROM player_stats GROUP BY rsc_id
             ),
             career_sbv AS (
                 SELECT rsc_id, AVG(sbv) AS career_sbv FROM sbv_snapshots
                 WHERE sbv IS NOT NULL GROUP BY rsc_id
+            ),
+            -- One stat line per player per season: the tier they played most in. It carries
+            -- that season's IDR, RPV, win rate and per-game output for the three season blocks.
+            best AS (
+                SELECT ps.rsc_id, ps.season, ps.idr, ps.rpv, ps.goals_pg, ps.assists_pg, ps.saves_pg,
+                       CASE WHEN COALESCE(ps.wins, 0) + COALESCE(ps.losses, 0) > 0
+                            THEN CAST(COALESCE(ps.wins, 0) AS REAL) / (COALESCE(ps.wins, 0) + COALESCE(ps.losses, 0))
+                            ELSE ps.win_pct END AS win_rate,
+                       ROW_NUMBER() OVER (PARTITION BY ps.rsc_id, ps.season ORDER BY ps.games_played DESC) AS rn
+                FROM player_stats ps
             )
             SELECT pp.rsc_id AS RscId, pp.player_name AS PlayerName,
                    pp.base_mmr AS BaseMmr, pp.effective_mmr AS EffectiveMmr,
@@ -206,9 +255,17 @@ public static class PlayerProfileRepository
                    COALESCE(c.seasons_played, 0) AS SeasonsPlayed,
                    c.career_win_pct AS CareerWinPct,
                    cs.career_sbv AS CareerSbv,
+                   c.career_goals_pg AS CareerGoalsPg, c.career_assists_pg AS CareerAssistsPg,
+                   c.career_saves_pg AS CareerSavesPg, c.career_shooting_pct AS CareerShootingPct,
                    r1.season AS Season1, r1.tier_name AS Tier1, r1.sbv AS Sbv1, r1.games_played AS Gp1,
+                   b1.idr AS Idr1, b1.rpv AS Rpv1, b1.win_rate AS WinPct1,
+                   b1.goals_pg AS GoalsPg1, b1.assists_pg AS AssistsPg1, b1.saves_pg AS SavesPg1,
                    r2.season AS Season2, r2.tier_name AS Tier2, r2.sbv AS Sbv2, r2.games_played AS Gp2,
-                   r3.season AS Season3, r3.tier_name AS Tier3, r3.sbv AS Sbv3, r3.games_played AS Gp3
+                   b2.idr AS Idr2, b2.rpv AS Rpv2, b2.win_rate AS WinPct2,
+                   b2.goals_pg AS GoalsPg2, b2.assists_pg AS AssistsPg2, b2.saves_pg AS SavesPg2,
+                   r3.season AS Season3, r3.tier_name AS Tier3, r3.sbv AS Sbv3, r3.games_played AS Gp3,
+                   b3.idr AS Idr3, b3.rpv AS Rpv3, b3.win_rate AS WinPct3,
+                   b3.goals_pg AS GoalsPg3, b3.assists_pg AS AssistsPg3, b3.saves_pg AS SavesPg3
             FROM player_pool pp
             LEFT JOIN tiers ct ON ct.tier_id = pp.tier_id
             LEFT JOIN career c ON c.rsc_id = pp.rsc_id
@@ -216,6 +273,9 @@ public static class PlayerProfileRepository
             LEFT JOIN ranked r1 ON r1.rsc_id = pp.rsc_id AND r1.rn = 1
             LEFT JOIN ranked r2 ON r2.rsc_id = pp.rsc_id AND r2.rn = 2
             LEFT JOIN ranked r3 ON r3.rsc_id = pp.rsc_id AND r3.rn = 3
+            LEFT JOIN best b1 ON b1.rsc_id = pp.rsc_id AND b1.season = r1.season AND b1.rn = 1
+            LEFT JOIN best b2 ON b2.rsc_id = pp.rsc_id AND b2.season = r2.season AND b2.rn = 1
+            LEFT JOIN best b3 ON b3.rsc_id = pp.rsc_id AND b3.season = r3.season AND b3.rn = 1
             ORDER BY pp.effective_mmr DESC, pp.base_mmr DESC, pp.player_name;
             """,
             new { ownFranchise }).ToList();
@@ -350,7 +410,12 @@ public static class PlayerProfileRepository
                    s.saves_pg AS SavesPg, s.shots_pg AS ShotsPg, s.shooting_pct AS ShootingPct,
                    s.demos_inflicted AS DemosInflicted, s.demos_taken AS DemosTaken,
                    s.cycles AS Cycles, s.hat_tricks AS HatTricks,
-                   s.playmakers AS Playmakers, s.saviors AS Saviors
+                   s.playmakers AS Playmakers, s.saviors AS Saviors,
+                   -- This tier's own SBV where the RPV sheet gave one; otherwise the single
+                   -- figure held for the whole season.
+                   COALESCE(s.sbv, (SELECT sb.sbv FROM sbv_snapshots sb
+                                    WHERE sb.rsc_id = s.rsc_id AND sb.season = s.season)) AS Sbv,
+                   s.idr AS Idr, s.rpv AS Rpv
             FROM player_stats s
             LEFT JOIN tiers t ON t.tier_id = s.tier_id
             WHERE s.rsc_id = @rscId

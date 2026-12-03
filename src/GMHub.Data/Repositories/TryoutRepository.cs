@@ -76,6 +76,11 @@ public static class TryoutRepository
             SELECT last_insert_rowid();
             """, new { franchise, name, tierId, tier, now });
 
+    public static void RenameSession(SqliteConnection connection, long sessionId, string name, string now)
+        => connection.Execute(
+            "UPDATE tryout_sessions SET name = @name, updated_at = @now WHERE session_id = @sessionId;",
+            new { sessionId, name, now });
+
     public static void DeleteSession(SqliteConnection connection, long sessionId)
     {
         using var tx = connection.BeginTransaction();

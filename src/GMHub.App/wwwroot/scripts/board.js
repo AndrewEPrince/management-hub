@@ -1,5 +1,6 @@
 import { call } from "./bridge.js";
 import { escapeHtml } from "./roster.js";
+import { copyText } from "./invitetext.js";
 
 const host = document.getElementById("board-content");
 
@@ -230,6 +231,37 @@ function overlay() {
     </div>`;
 }
 
+/** Discord's limit on one message. */
+const DISCORD_MAX = 2000;
+
+/**
+ * The board as a message to paste into Discord, in Discord's own formatting: a heading, then
+ * each lane that has something in it, with one line per tier.
+ *
+ * Notes are left out on purpose. They are where a GM writes who has asked and what they
+ * would accept, which is exactly what must not be posted to the people being traded with.
+ */
+function discordText() {
+  // Text someone typed is shown as typed, not turned into bold or a heading by a stray * or _.
+  const plain = (s) => String(s ?? "").replace(/([\\*_~`|])/g, "\\$1").trim();
+  const lines = [`# ${plain(data.franchiseName)} — Trade Board`];
+
+  for (const l of LANES) {
+    const entries = data.entries.filter((e) => e.category === l.key);
+    if (!entries.length) continue;
+    lines.push("", `**${l.label}**`);
+    // Tiers in the league's order, then any an entry names that the list does not have.
+    const tiers = [...new Set([...data.tiers.map((t) => t.name), ...entries.map((e) => e.tier)])];
+    for (const tier of tiers) {
+      const mine = entries.filter((e) => e.tier === tier);
+      if (mine.length) lines.push(`- **${plain(tier)}:** ${mine.map((e) => plain(e.text)).join(", ")}`);
+    }
+  }
+
+  lines.push("", "-# DM me if anything here interests you.");
+  return lines.join("\n");
+}
+
 function render() {
   const total = data.entries.length;
   host.innerHTML = `
@@ -237,9 +269,11 @@ function render() {
       <h1>Trade Board</h1>
       <span class="bd-who">${escapeHtml(data.franchiseName)}</span>
       <span class="bd-sp"></span>
-      <span class="bd-hint">${total
+      <span class="bd-hint" id="bd-hint">${total
         ? `${total} entr${total === 1 ? "y" : "ies"} · click one to add notes`
         : "nothing on the board yet"}</span>
+      <button class="pv-tab" id="bd-copy" ${total ? "" : "disabled"}
+              title="Copy the board as a message to paste into Discord. Your notes are not included.">Copy for Discord</button>
     </header>
     <div class="bd-lanes">${LANES.map(lane).join("")}</div>
     ${picker()}
@@ -255,6 +289,18 @@ async function addEntry(payload) {
 }
 
 function wire() {
+  host.querySelector("#bd-copy")?.addEventListener("click", async (e) => {
+    const button = e.currentTarget;
+    const text = discordText();
+    const ok = await copyText(text);
+    const hint = host.querySelector("#bd-hint");
+    button.textContent = ok ? "Copied" : "Could not copy";
+    // Discord refuses a message over its limit, so it is said here rather than found out there.
+    if (ok && hint && text.length > DISCORD_MAX)
+      hint.textContent = `copied, but it is ${text.length} characters — Discord allows ${DISCORD_MAX}, so post it in two parts`;
+    setTimeout(() => { if (button.isConnected) button.textContent = "Copy for Discord"; }, 2200);
+  });
+
   host.querySelectorAll(".bd-add").forEach((b) =>
     b.addEventListener("click", async () => {
       adding = b.dataset.lane;

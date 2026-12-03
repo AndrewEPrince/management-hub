@@ -59,29 +59,77 @@ function thisRound() {
 
 // ---- render ----
 
+let renaming = false;
+
+// What a player's card carries. The desktop app shows all of it; the browser version asks
+// for less through setTryoutCard.
+let cardStyle = { rounds: true, verdicts: ["priority", "offer", "dnd"], list: "shortlist" };
+
+/** Changes what the player cards carry: the "Take at" rounds, which verdicts, and which list
+ *  the add button files someone on ("shortlist" or "longlist"). */
+export function setTryoutCard(style) {
+  cardStyle = { ...cardStyle, ...style };
+  if (host && data?.franchiseName) render();
+}
+
 function render() {
+  const session = data.sessions.find((s) => s.sessionId === data.sessionId);
   host.innerHTML = `
-    <div class="ty-bar">
-      ${sessionPicker()}
-      <button class="pv-tab" id="ty-new">New session</button>
-      <span class="ty-sp"></span>
-      ${data.sessionId ? `<button class="pv-tab" id="ty-del">Delete session</button>` : ""}
-    </div>
-    ${data.sessionId ? `${runner()}${roster()}` : empty()}`;
+    <div class="ty-wrap">
+      ${tierList()}
+      <div class="ty-main">
+        ${session ? `${sessionBar(session)}${runner()}${roster()}` : empty()}
+      </div>
+    </div>`;
   wire();
+  const box = host.querySelector("#ty-name");
+  if (box) { box.focus(); box.select(); }
 }
 
 function empty() {
-  return `<p class="hint">No tryout sessions yet — press <strong>New session</strong> to start one.</p>`;
+  return `<p class="hint">No tryout sessions yet — press <strong>+ New</strong> beside a tier to start one.</p>`;
 }
 
-function sessionPicker() {
-  if (!data.sessions.length) return `<span class="ty-none">no sessions</span>`;
-  return `<select id="ty-session" class="sn-select">
-    ${data.sessions.map((s) => `
-      <option value="${s.sessionId}" ${s.sessionId === data.sessionId ? "selected" : ""}>
-        ${escapeHtml(s.name)}</option>`).join("")}
-  </select>`;
+/**
+ * The left side: the franchise's tiers, each with its own tryout sessions and its own button
+ * for starting another. A session belongs to the tier it was started under.
+ */
+function tierList() {
+  const groups = data.tiers.map((t) => ({
+    tierId: t.tierId, name: t.name, sessions: data.sessions.filter((s) => s.tierId === t.tierId),
+  }));
+  // Sessions from before tiers were here, or from a tier the franchise no longer plays in.
+  const loose = data.sessions.filter((s) => !data.tiers.some((t) => t.tierId === s.tierId));
+  if (loose.length || !groups.length) groups.push({ tierId: null, name: "No tier", sessions: loose });
+
+  return `<aside class="ty-tiers">
+    ${groups.map((g) => `
+      <div class="ty-tier">
+        <div class="ty-thead"><span>${escapeHtml(g.name)}</span>
+          <button class="ty-newbtn" data-new="${g.tierId ?? ""}"
+                  title="Start a new ${escapeHtml(g.name)} tryout session">+ New</button></div>
+        ${g.sessions.length
+          ? g.sessions.map((s) => `<button class="ty-sess${s.sessionId === data.sessionId ? " on" : ""}"
+                data-session="${s.sessionId}" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</button>`).join("")
+          : `<span class="ty-none">no sessions</span>`}
+      </div>`).join("")}
+  </aside>`;
+}
+
+/** The open session's name, which can be changed, and the way to delete it. */
+function sessionBar(session) {
+  return `<div class="ty-bar">
+    ${renaming
+      ? `<input type="text" id="ty-name" class="ty-namein" maxlength="80" value="${escapeHtml(session.name)}"
+                autocomplete="off" spellcheck="false" aria-label="Session name" />
+         <button class="pv-tab" id="ty-name-save">Save</button>
+         <button class="pv-tab" id="ty-name-cancel">Cancel</button>`
+      : `<h2 class="ty-title" id="ty-title" title="Double-click to rename">${escapeHtml(session.name)}</h2>
+         ${session.tier ? `<span class="ty-tag">${escapeHtml(session.tier)}</span>` : ""}
+         <button class="pv-tab" id="ty-rename">Rename</button>`}
+    <span class="ty-sp"></span>
+    <button class="pv-tab" id="ty-del">Delete session</button>
+  </div>`;
 }
 
 /** Top half: the current round, one card per lobby. */
@@ -246,19 +294,23 @@ function card(p) {
         <span class="ty-played">${playedLabel(p.played)}</span>
       </div>
       <div class="ty-rounds">
+        ${cardStyle.rounds ? `
         <span class="ty-rlbl" title="The earliest round you'd spend on them">Take at</span>
         ${[1, 2, 3, 4, 5, 6].map((n) => `
           <button class="ty-r${p.targetRound === n ? " on" : ""}"
                   data-round="${n}" data-seat="${p.seat}"
                   title="Would spend a round ${n} pick">${n}</button>`).join("")}
         ${overpay(p) ? `<span class="ty-over" title="Keeping them costs a round ${p.keeperRound} pick, which is dearer than the round ${p.targetRound} you'd spend">costs R${p.keeperRound}</span>` : ""}
-        <span class="ty-sp"></span>
-        <button class="ty-sl" data-shortlist="${p.seat}"
-                title="Add to the shortlist — lands in Not placed for you to rank">+ shortlist</button>
+        <span class="ty-sp"></span>` : ""}
+        ${cardStyle.list === "longlist"
+          ? `<button class="ty-sl" data-longlist="${p.seat}"
+                title="Add to the longlist in Player Scouting">+ longlist</button>`
+          : `<button class="ty-sl" data-shortlist="${p.seat}"
+                title="Add to the shortlist — lands in Not placed for you to rank">+ shortlist</button>`}
       </div>
 
       <div class="ty-verdicts">
-        ${VERDICTS.map(([k, label, hint]) => {
+        ${VERDICTS.filter(([k]) => cardStyle.verdicts.includes(k)).map(([k, label, hint]) => {
           // Never block a verdict that is already set, or one recorded before the player
           // signed becomes impossible to clear — the button would be lit and inert.
           const blocked = k === "offer" && p.rscId && !isFreeAgent(p) && p.verdict !== k;
@@ -275,18 +327,47 @@ function card(p) {
 // ---- wiring ----
 
 function wire() {
-  host.querySelector("#ty-session")?.addEventListener("change", (e) => {
-    round = 1;
-    load({ sessionId: Number(e.target.value) });
-  });
+  host.querySelectorAll(".ty-sess").forEach((b) =>
+    b.addEventListener("click", () => {
+      round = 1;
+      renaming = false;
+      load({ sessionId: Number(b.dataset.session) });
+    }));
 
-  host.querySelector("#ty-new")?.addEventListener("click", async () => {
-    const res = await call("tryout.createSession", {});
-    round = 1;
-    await load({ sessionId: res.sessionId });
+  // A new session is started under the tier whose button was pressed.
+  host.querySelectorAll(".ty-newbtn").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const res = await call("tryout.createSession", b.dataset.new ? { tierId: Number(b.dataset.new) } : {});
+      round = 1;
+      renaming = false;
+      await load({ sessionId: res.sessionId });
+    }));
+
+  const startRename = () => { renaming = true; render(); };
+  host.querySelector("#ty-rename")?.addEventListener("click", startRename);
+  host.querySelector("#ty-title")?.addEventListener("dblclick", startRename);
+
+  const nameBox = host.querySelector("#ty-name");
+  const saveName = async () => {
+    if (!renaming) return;
+    renaming = false;
+    const name = nameBox.value.trim();
+    const was = data.sessions.find((s) => s.sessionId === data.sessionId)?.name;
+    // An emptied box is a change of mind, not a session with no name.
+    if (name && name !== was) {
+      try { await call("tryout.renameSession", { sessionId: data.sessionId, name }); } catch { /* left as it was */ }
+    }
+    await load({ sessionId: data.sessionId });
+  };
+  nameBox?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") saveName();
+    else if (e.key === "Escape") { renaming = false; render(); }
   });
+  host.querySelector("#ty-name-save")?.addEventListener("click", saveName);
+  host.querySelector("#ty-name-cancel")?.addEventListener("click", () => { renaming = false; render(); });
 
   host.querySelector("#ty-del")?.addEventListener("click", async () => {
+    renaming = false;
     await call("tryout.deleteSession", { sessionId: data.sessionId });
     data = null;
     round = 1;
@@ -349,6 +430,16 @@ function wire() {
         : res.added ? `added to ${res.tier}` : "already on it";
       b.classList.toggle("ok", res.ok && res.added);
       setTimeout(() => { b.textContent = "+ shortlist"; b.classList.remove("ok"); }, 2200);
+    }));
+
+  host.querySelectorAll("[data-longlist]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      let res;
+      try { res = await call("tryout.toLonglist", { sessionId: data.sessionId, seat: Number(b.dataset.longlist) }); }
+      catch { res = { ok: false }; }
+      b.textContent = !res.ok ? (res.reason ?? "couldn't add") : res.added ? "added to longlist" : "already on it";
+      b.classList.toggle("ok", Boolean(res.ok && res.added));
+      setTimeout(() => { b.textContent = "+ longlist"; b.classList.remove("ok"); }, 2200);
     }));
 
   host.querySelectorAll(".ty-v").forEach((b) =>

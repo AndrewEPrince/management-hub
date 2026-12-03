@@ -58,6 +58,9 @@ public sealed record SyncOptions(
     /// season sheets supply everything else.
     /// </summary>
     public IReadOnlyList<string> RpvStatsRanges { get; init; } = ["Stats", "Raw_Stats"];
+
+    /// <summary>The RPV sheet's tab holding each player's IDR and RPV, one row per tier.</summary>
+    public string RpvAggregateRange { get; init; } = "Aggregate RPV";
     /// <summary>Team-level records, on the same season sheet as "Player Stats".</summary>
     public string TeamStatsRange { get; init; } = "Team Stats";
     /// <summary>
@@ -796,7 +799,11 @@ public sealed class SyncOrchestrator(
             var stored = PlayerStatsRepository.SeasonsWithExtras(connection)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+            var storedRatings = PlayerStatsRepository.SeasonsWithRatings(connection)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
             var loaded = new List<string>();
+            var ratingsLoaded = new List<string>();
             var skipped = 0;
 
             foreach (var sheet in sheets)
@@ -804,6 +811,30 @@ public sealed class SyncOrchestrator(
                 if (SbvSheetMapper.IsExcludedTitle(sheet.Title)) continue;
                 var season = SbvSheetMapper.SeasonFromTitle(sheet.Title);
                 if (season is null) continue;
+
+                // IDR and RPV live on another tab of the same sheet. Read once per season, like
+                // the demos: a season that already has them is left alone.
+                if (!storedRatings.Contains(season))
+                {
+                    try
+                    {
+                        var ratingGrid = await sheetsClient.GetValuesAsync(sheet.SpreadsheetId, options.RpvAggregateRange, ct);
+                        var (ratings, rw) = RpvAggregateMapper.Parse(ratingGrid);
+                        warnings.AddRange(rw.Select(x => $"{season} IDR/RPV: {x}"));
+                        if (ratings.Count > 0)
+                        {
+                            using var ratingTx = connection.BeginTransaction();
+                            var rated = PlayerStatsRepository.ApplyRatings(connection, ratingTx, season,
+                                ratings.Select(r => (r.RscId, (int)r.Tier, r.Idr, r.Rpv, r.Sbv)));
+                            ratingTx.Commit();
+                            if (rated > 0) ratingsLoaded.Add($"{season} ({rated})");
+                        }
+                    }
+                    catch
+                    {
+                        // Older sheets have no such tab. That season simply has no IDR or RPV.
+                    }
+                }
 
                 // A finished season's demos never change, so this is a one-time read per season.
                 if (stored.Contains(season)) { skipped++; continue; }
@@ -842,6 +873,7 @@ public sealed class SyncOrchestrator(
             rpvNote = loaded.Count > 0
                 ? $"extras: {string.Join(", ", loaded)}" + (skipped > 0 ? $"; {skipped} already held" : "")
                 : $"extras: nothing new ({skipped} season(s) already held)";
+            if (ratingsLoaded.Count > 0) rpvNote += $"; IDR/RPV: {string.Join(", ", ratingsLoaded)}";
         });
 
         await TrySync("Standings", async () =>

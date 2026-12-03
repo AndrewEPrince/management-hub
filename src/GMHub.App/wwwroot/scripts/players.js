@@ -1,6 +1,6 @@
 import { call } from "./bridge.js";
 import { fmt, escapeHtml } from "./roster.js";
-import { loadTable, renderTable, wireTable, tableOwnFranchise, tableFind, setTableFind } from "./playertable.js";
+import { loadTable, renderTable, wireTable, tableOwnFranchise, tableFind, setTableFind, onColumnsChanged } from "./playertable.js";
 
 const host = document.getElementById("players-content");
 
@@ -25,6 +25,10 @@ const filters = {
   shortlistOnly: false,
   hasStats: false,
 };
+// When the columns are changed — shown, hidden or moved — the spreadsheet is drawn again.
+// Only while it is the thing on screen: a profile has no columns to redraw.
+onColumnsChanged(() => { if (mode === "table" && host.querySelector(".tb-grid")) render(); });
+
 
 export async function loadPlayersView() {
   host.innerHTML = `<p class="hint">loading…</p>`;
@@ -111,7 +115,11 @@ function sidebar() {
         // In spreadsheet mode the table IS the list, so repeating it here is just noise —
         // the filters are what the sidebar is for.
         ? `<p class="pv-more">filters apply to the spreadsheet</p>`
-        : `<div class="pv-list" id="pv-list">${listRows(list)}</div>`}
+        // A profile leaves the left side as it was: the filters and whoever is pinned. It used
+        // to fill with every player in the pool, straight under "Pinned", which read as though
+        // opening one profile had pinned them all. Stepping to the next player is the arrows
+        // beside the profile; picking a different one is back in the spreadsheet.
+        : `<p class="pv-more">‹ › beside the profile steps through these players</p>`}
     </aside>`;
 }
 
@@ -138,17 +146,49 @@ function pinnedPanel() {
     </div>`;
 }
 
+/**
+ * The side list in profile mode. Its rows are the SPREADSHEET's rows — one fetch serves both
+ * modes — so the fields are that table's: currentTier, effectiveMmr, seasonsPlayed. Reading
+ * the older list's names here (tier, currentMmr, seasons) left every row showing dashes.
+ */
 function listRows(list) {
+  // The list holds 300 at a time. When the open player sits further down than that — they
+  // were clicked in the spreadsheet, which has no such limit — the 300 shown are the ones
+  // around them, so the player being looked at is always in the list.
+  const LIMIT = 300;
+  const at = list.findIndex((p) => p.rscId === selected);
+  const start = at >= LIMIT ? Math.max(0, Math.min(at - LIMIT / 2, list.length - LIMIT)) : 0;
+  const end = start + LIMIT;
+
   return `
-    ${list.slice(0, 300).map((p) => `
+    ${start > 0 ? `<p class="pv-more">${start} above — narrow the filters</p>` : ""}
+    ${list.slice(start, end).map((p) => `
       <button class="pv-row${p.rscId === selected ? " sel" : ""}" data-rsc="${p.rscId}">
         <span class="pv-name">${escapeHtml(p.playerName)}</span>
-        <span class="pv-mmr">${fmt(p.currentMmr)}</span>
+        <span class="pv-mmr">${fmt(p.effectiveMmr ?? p.baseMmr)}</span>
         <span class="pv-st ${statusClass(p.contractStatus)}">${escapeHtml(shortStatus(p.contractStatus))}</span>
-        <span class="pv-meta">${escapeHtml(p.tier ?? "—")}${p.seasons ? ` · ${p.seasons}s` : ""}</span>
+        <span class="pv-meta">${escapeHtml(p.currentTier ?? "—")}${p.seasonsPlayed ? ` · ${p.seasonsPlayed}s` : ""}</span>
       </button>`).join("")}
-    ${list.length > 300 ? `<p class="pv-more">${list.length - 300} more — narrow the filters</p>` : ""}
+    ${list.length > end ? `<p class="pv-more">${list.length - end} more — narrow the filters</p>` : ""}
     ${list.length === 0 ? `<p class="pv-more">nothing matches</p>` : ""}`;
+}
+
+/**
+ * Brings the open player into view in the side list, redrawing the list first if stepping
+ * has moved past the 300 it was showing. Only the list scrolls — never the page.
+ */
+function showSelectedInList() {
+  const box = host.querySelector("#pv-list");
+  if (!box) return;
+  if (!box.querySelector(".pv-row.sel")) {
+    box.innerHTML = listRows(visible());
+    wireRows();
+  }
+  const row = box.querySelector(".pv-row.sel");
+  if (!row) return;
+  const top = row.offsetTop - box.offsetTop;
+  if (top < box.scrollTop || top + row.offsetHeight > box.scrollTop + box.clientHeight)
+    box.scrollTop = Math.max(0, top - box.clientHeight / 3);
 }
 
 /**
@@ -176,6 +216,64 @@ function refreshList() {
   const box = host.querySelector("#pv-list");
   if (box) { box.innerHTML = listRows(list); wireRows(); }
 }
+
+// ---- what a profile shows ----
+//
+// A profile is four sections, each made of stats. A layout can switch a whole section off
+// or keep only some of its stats; with no layout set, everything shows, which is what the
+// desktop app does. The keys for the chart and for typical output are the ones the profile
+// data itself carries, so the two lists cannot drift from what the server sends.
+
+const PROFILE_PARTS = [
+  { key: "chart", name: "Chart against tier peers", stats: [["score_pg", "Score"], ["goals_pg", "Goals"], ["assists_pg", "Assists"],
+      ["saves_pg", "Saves"], ["shots_pg", "Shots"], ["shooting_pct", "Shooting %"], ["demos_inflicted_pg", "Demos dealt"], ["demos_taken_pg", "Demos taken"]] },
+  { key: "typical", name: "Typical output", stats: [["score", "Score / game"], ["goals", "Goals / game"], ["assists", "Assists / game"],
+      ["saves", "Saves / game"], ["shots", "Shots / game"], ["shooting_pct", "Shooting %"], ["demos_inflicted", "Demos inflicted / game"],
+      ["demos_taken", "Demos taken / game"], ["win_pct", "Win %"]] },
+  { key: "trend", name: "Career trend", stats: [["score", "Score / game"], ["goals", "Goals / game"], ["assists", "Assists / game"],
+      ["saves", "Saves / game"], ["shots", "Shots / game"], ["shooting", "Shooting %"], ["win", "Win %"], ["games", "Games"]] },
+  { key: "seasons", name: "Season by season", stats: [["tier", "Tier"], ["team", "Team"], ["gp", "GP"], ["wl", "W–L"], ["win", "Win%"],
+      ["sbv", "SBV"], ["idr", "IDR"], ["rpv", "RPV"], ["score", "Score"], ["g", "G"], ["a", "A"], ["sv", "Sv"], ["sh", "Sh%"], ["mvp", "MVP"]] },
+];
+
+let profileLayout = null;
+let profileHeaderExtra = null;
+const profileListeners = new Set();
+
+/** The sections and the stats inside each, for whoever offers the choice. */
+export function profileParts() {
+  return PROFILE_PARTS.map((p) => ({ key: p.key, name: p.name, stats: p.stats.map(([key, label]) => ({ key, label })) }));
+}
+
+/**
+ * Sets what a profile shows, or null for everything.
+ *   off          sections not shown, by key
+ *   stats        per section, the stats kept; a section left out keeps all of its stats
+ *   fillSeasons  add a row for every season missed since the player's first
+ *   fillTo       the league's current season number, so the fill runs up to now
+ *   discord      false hides the Discord ID and its copy button
+ *   order        per section, the order its stats are shown in (season by season only)
+ *   bold         per section, stats shown bold (season by season only)
+ */
+export function setProfileLayout(layout) {
+  profileLayout = layout && typeof layout === "object" ? layout : null;
+  for (const fn of profileListeners) fn();
+}
+
+/** A host can add something to the profile's header — given the profile, returns HTML. */
+export function setProfileHeaderExtra(fn) {
+  profileHeaderExtra = typeof fn === "function" ? fn : null;
+}
+
+export function onProfileLayoutChanged(fn) {
+  profileListeners.add(fn);
+}
+
+const partOn = (part) => !(profileLayout?.off ?? []).includes(part);
+const statOn = (part, stat) => {
+  const kept = profileLayout?.stats?.[part];
+  return !Array.isArray(kept) || kept.includes(stat);
+};
 
 function shortStatus(s) {
   if (!s) return "—";
@@ -283,17 +381,17 @@ function careerRows(p) {
   // Oldest → newest, so a sparkline reads left to right as time.
   const chrono = [...p.seasons].reverse();
   const specs = [
-    ["Score / game", (s) => s.scorePg, false, 1],
-    ["Goals / game", (s) => s.goalsPg, false, 2],
-    ["Assists / game", (s) => s.assistsPg, false, 2],
-    ["Saves / game", (s) => s.savesPg, false, 2],
-    ["Shots / game", (s) => s.shotsPg, false, 2],
-    ["Shooting %", (s) => (s.shootingPct == null ? null : s.shootingPct * 100), false, 1],
-    ["Win %", (s) => (s.winPct == null ? null : s.winPct * 100), false, 1],
-    ["Games", (s) => s.gamesPlayed, false, 0],
-  ];
+    ["score", "Score / game", (s) => s.scorePg, false, 1],
+    ["goals", "Goals / game", (s) => s.goalsPg, false, 2],
+    ["assists", "Assists / game", (s) => s.assistsPg, false, 2],
+    ["saves", "Saves / game", (s) => s.savesPg, false, 2],
+    ["shots", "Shots / game", (s) => s.shotsPg, false, 2],
+    ["shooting", "Shooting %", (s) => (s.shootingPct == null ? null : s.shootingPct * 100), false, 1],
+    ["win", "Win %", (s) => (s.winPct == null ? null : s.winPct * 100), false, 1],
+    ["games", "Games", (s) => s.gamesPlayed, false, 0],
+  ].filter(([key]) => statOn("trend", key));
 
-  return specs.map(([label, pick, low, dp]) => {
+  return specs.map(([, label, pick, low, dp]) => {
     const series = chrono.map((s) => ({ season: s.season, v: pick(s) }));
     const latest = [...series].reverse().find((x) => x.v != null);
     return `
@@ -306,7 +404,7 @@ function careerRows(p) {
 }
 
 function typicalRows(p) {
-  return p.typical.map((t) => {
+  return p.typical.filter((t) => statOn("typical", t.key)).map((t) => {
     const pct = t.key === "shooting_pct" || t.key === "win_pct";
     const value = t.value == null ? "—" : pct ? `${fmt(t.value * 100, 1)}%` : fmt(t.value, t.key === "score" ? 1 : 2);
     return `
@@ -318,29 +416,68 @@ function typicalRows(p) {
   }).join("");
 }
 
+/**
+ * The seasons to list, newest first. With "fill blank seasons" on, every season from the
+ * player's first to the league's current one gets a row: the ones they played as they are,
+ * and a marked gap for each one they missed. A gap is a fact about a career worth seeing —
+ * two seasons away reads very differently from an unbroken run — and without the fill the
+ * table simply closes up over it.
+ */
+function seasonRows(p) {
+  if (!profileLayout?.fillSeasons || p.seasons.length === 0) return p.seasons;
+  const played = new Map();
+  for (const s of p.seasons) {
+    if (!played.has(s.seasonNum)) played.set(s.seasonNum, []);
+    played.get(s.seasonNum).push(s);
+  }
+  const nums = [...played.keys()].filter((n) => Number.isFinite(n) && n > 0);
+  if (nums.length === 0) return p.seasons;
+  const first = Math.min(...nums);
+  const last = Math.max(Math.max(...nums), Number(profileLayout.fillTo) || 0);
+  // "S27" → "S": the league's own way of writing a season, kept for the gaps.
+  const prefix = String(p.seasons[0].season).replace(/\d+$/, "");
+  const rows = [];
+  for (let n = last; n >= first; n--) rows.push(...(played.get(n) ?? [{ gap: true, season: `${prefix}${n}` }]));
+  return rows;
+}
+
 function seasonTable(p) {
+  const cols = [
+    ["tier", "Tier", (s) => escapeHtml(s.tier ?? "—"), "pv-tier"],
+    ["team", "Team", (s) => escapeHtml(s.team ?? "—"), "pv-team"],
+    ["gp", "GP", (s) => fmt(s.gamesPlayed), ""],
+    ["wl", "W–L", (s) => (s.wins == null ? "—" : `${s.wins}–${s.losses ?? 0}`), ""],
+    ["win", "Win%", (s) => (s.winPct == null ? "—" : `${fmt(s.winPct * 100, 1)}%`), ""],
+    ["sbv", "SBV", (s) => fmt(s.sbv, 1), "pv-rate"],
+    ["idr", "IDR", (s) => fmt(s.idr, 1), ""],
+    ["rpv", "RPV", (s) => fmt(s.rpv, 1), ""],
+    ["score", "Score", (s) => fmt(s.scorePg, 1), ""],
+    ["g", "G", (s) => fmt(s.goalsPg, 2), ""],
+    ["a", "A", (s) => fmt(s.assistsPg, 2), ""],
+    ["sv", "Sv", (s) => fmt(s.savesPg, 2), ""],
+    ["sh", "Sh%", (s) => (s.shootingPct == null ? "—" : `${fmt(s.shootingPct * 100, 1)}%`), ""],
+    ["mvp", "MVP", (s) => fmt(s.mvps), ""],
+  ].filter(([key]) => statOn("seasons", key));
+
+  // A chosen order for the columns, if there is one. A column the order does not mention —
+  // one added since it was saved — keeps its usual place after the ones it does.
+  const order = profileLayout?.order?.seasons;
+  if (Array.isArray(order)) {
+    const at = (key) => { const i = order.indexOf(key); return i < 0 ? order.length : i; };
+    cols.sort((a, b) => at(a[0]) - at(b[0]));
+  }
+  // Columns picked out to stand out, shown bold.
+  const strong = new Set(profileLayout?.bold?.seasons ?? []);
+
   return `
     <table class="pv-seasons">
       <thead><tr>
-        <th>Season</th><th>Tier</th><th>Team</th><th>GP</th><th>W–L</th><th>Win%</th>
-        <th>Score</th><th>G</th><th>A</th><th>Sv</th><th>Sh%</th><th>MVP</th>
+        <th>Season</th>${cols.map(([key, label, , cls]) => `<th data-col="${key}" class="${[cls === "pv-tier" || cls === "pv-team" ? "pv-l" : "", strong.has(key) ? "pv-strong" : ""].filter(Boolean).join(" ")}">${label}</th>`).join("")}
       </tr></thead>
       <tbody>
-        ${p.seasons.map((s) => `
-          <tr>
-            <td>${escapeHtml(s.season)}</td>
-            <td>${escapeHtml(s.tier ?? "—")}</td>
-            <td class="pv-team">${escapeHtml(s.team ?? "—")}</td>
-            <td>${fmt(s.gamesPlayed)}</td>
-            <td>${s.wins == null ? "—" : `${s.wins}–${s.losses ?? 0}`}</td>
-            <td>${s.winPct == null ? "—" : `${fmt(s.winPct * 100, 1)}%`}</td>
-            <td>${fmt(s.scorePg, 1)}</td>
-            <td>${fmt(s.goalsPg, 2)}</td>
-            <td>${fmt(s.assistsPg, 2)}</td>
-            <td>${fmt(s.savesPg, 2)}</td>
-            <td>${s.shootingPct == null ? "—" : `${fmt(s.shootingPct * 100, 1)}%`}</td>
-            <td>${fmt(s.mvps)}</td>
-          </tr>`).join("")}
+        ${seasonRows(p).map((s) => s.gap
+          ? `<tr class="pv-gap"><td>${escapeHtml(s.season)}</td><td colspan="${Math.max(1, cols.length)}">did not play</td></tr>`
+          : `<tr><td>${escapeHtml(s.season)}</td>${cols.map(([key, , cell, cls]) => `<td class="${[cls, strong.has(key) ? "pv-strong" : ""].filter(Boolean).join(" ")}">${cell(s)}</td>`).join("")}</tr>`).join("")}
       </tbody>
     </table>`;
 }
@@ -385,7 +522,45 @@ function pane() {
  */
 export function profileCard(p, { actions = "" } = {}) {
   const noStats = p.seasons.length === 0;
-  const missingAxes = p.radar.filter((a) => a.percentile == null).map((a) => a.label);
+  const axes = p.radar.filter((a) => statOn("chart", a.key));
+  const missingAxes = axes.filter((a) => a.percentile == null).map((a) => a.label);
+
+  const chart = !partOn("chart") ? "" : `
+          <section class="pv-block">
+            <h2>Against ${escapeHtml(p.radarTier ?? "")} peers · ${escapeHtml(p.radarSeason ?? "")}</h2>
+            ${axes.length >= 3 ? radar(axes) : `<p class="hint quiet">Choose at least three stats for the chart.</p>`}
+            <p class="pv-legend">
+              <span class="pv-key me"></span> this player
+              <span class="pv-key peer"></span> tier median
+              <span class="pv-peers">${p.peerCount} peers with ${p.minGamesForPeers}+ games ·
+                outer ring = best in the tier · <span class="pv-axisf">▼</span> lower is better</span>
+            </p>
+            ${missingAxes.length ? `<p class="pv-warn">No data for ${escapeHtml(missingAxes.join(", "))} —
+              those columns exist only on the RPV sheet, which covers one season.</p>` : ""}
+          </section>`;
+
+  const typical = !partOn("typical") ? "" : `
+          <section class="pv-block">
+            <h2>Typical output</h2>
+            <div class="pv-typical">${typicalRows(p)}</div>
+          </section>`;
+
+  const trend = !partOn("trend") ? "" : `
+        <section class="pv-block">
+          <h2>Career trend<span class="pv-note">${p.seasons.length} season${p.seasons.length === 1 ? "" : "s"}, oldest to newest</span></h2>
+          <div class="pv-career">${careerRows(p)}</div>
+        </section>`;
+
+  const seasons = !partOn("seasons") ? "" : `
+        <section class="pv-block">
+          <h2>Season by season</h2>
+          ${seasonTable(p)}
+        </section>`;
+
+  // The chart and typical output sit side by side. With only one of them shown it takes the
+  // row to itself rather than leaving half of it empty.
+  const top = chart && typical ? `<div class="pv-top">${chart}${typical}</div>`
+    : chart || typical ? `<div class="pv-top one">${chart}${typical}</div>` : "";
 
   return `
     <div class="pv-main">
@@ -396,41 +571,15 @@ export function profileCard(p, { actions = "" } = {}) {
         ${p.keeperRound ? `<span class="pv-keep">R${p.keeperRound} keeper</span>` : ""}
         <span class="pv-st ${statusClass(p.contractStatus)}">${escapeHtml(p.contractStatus ?? "—")}</span>
         ${p.franchiseName ? `<span class="pv-sub">${escapeHtml(p.franchiseName)}</span>` : ""}
-        ${discordChip(p.discordId)}
+        ${profileLayout?.discord === false ? "" : discordChip(p.discordId)}
+        ${profileHeaderExtra ? profileHeaderExtra(p) : ""}
         <span class="pv-sp"></span>
         ${actions}
       </header>
 
-      ${noStats ? `<p class="hint quiet">No season stats for this player.</p>` : `
-        <div class="pv-top">
-          <section class="pv-block">
-            <h2>Against ${escapeHtml(p.radarTier ?? "")} peers · ${escapeHtml(p.radarSeason ?? "")}</h2>
-            ${radar(p.radar)}
-            <p class="pv-legend">
-              <span class="pv-key me"></span> this player
-              <span class="pv-key peer"></span> tier median
-              <span class="pv-peers">${p.peerCount} peers with ${p.minGamesForPeers}+ games ·
-                outer ring = best in the tier · <span class="pv-axisf">▼</span> lower is better</span>
-            </p>
-            ${missingAxes.length ? `<p class="pv-warn">No data for ${escapeHtml(missingAxes.join(", "))} —
-              those columns exist only on the RPV sheet, which covers one season.</p>` : ""}
-          </section>
-
-          <section class="pv-block">
-            <h2>Typical output</h2>
-            <div class="pv-typical">${typicalRows(p)}</div>
-          </section>
-        </div>
-
-        <section class="pv-block">
-          <h2>Career trend<span class="pv-note">${p.seasons.length} season${p.seasons.length === 1 ? "" : "s"}, oldest to newest</span></h2>
-          <div class="pv-career">${careerRows(p)}</div>
-        </section>
-
-        <section class="pv-block">
-          <h2>Season by season</h2>
-          ${seasonTable(p)}
-        </section>`}
+      ${noStats ? `<p class="hint quiet">No season stats for this player.</p>`
+        : top || trend || seasons ? `${top}${trend}${seasons}`
+        : `<p class="hint quiet">Every section of the profile is switched off.</p>`}
     </div>`;
 }
 
@@ -477,6 +626,7 @@ function renderPane() {
   main.outerHTML = pane();
   host.querySelectorAll(".pv-row").forEach((b) =>
     b.classList.toggle("sel", b.dataset.rsc === selected));
+  showSelectedInList();
   wirePane();
 }
 
@@ -668,3 +818,7 @@ function wire() {
 function toggle(set, value) {
   if (set.has(value)) set.delete(value); else set.add(value);
 }
+
+// A profile's layout changing redraws the open profile. Registered down here, after the
+// layout's own state above has been set up: this file runs top to bottom as it loads.
+onProfileLayoutChanged(() => { if (mode === "profile" && profile) renderPane(); });

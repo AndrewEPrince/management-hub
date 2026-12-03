@@ -178,6 +178,44 @@ public class TeamSquadTests : IDisposable
         Assert.Equal($"Forge Defenders / {Team}", p.StatTeams);
     }
 
+
+    /// <summary>IDR and RPV are set on a player's stat line and come back with the squad —
+    /// each tier's own, for someone who played in two.</summary>
+    [Fact]
+    public void IdrAndRpvComeBackWithTheSquad_ForTheTierTheyWereEarnedIn()
+    {
+        OnRoster("RSC1", "Rated");
+        OnRoster("RSC2", "Unrated");
+        Played("RSC1", "Rated", Current, 30, 20, 10);
+        Played("RSC2", "Unrated", Current, 30, 20, 10);
+        // The same player's cameo in another tier, with different figures.
+        _db.Execute(
+            """
+            INSERT INTO player_stats (rsc_id, season, season_num, tier_id, player_name, team, games_played, synced_at)
+            VALUES ('RSC1', @Current, 27, 5, 'Rated', 'Elsewhere', 1, 'now');
+            """, new { Current });
+
+        using (var tx = _db.BeginTransaction())
+        {
+            var rated = PlayerStatsRepository.ApplyRatings(_db, tx, Current,
+            [
+                ("RSC1", 2, 71.9, 65.8, 59.6),
+                ("RSC1", 5, 10.0, 12.0, 88.0),   // the cameo tier has its own SBV too
+                ("RSC9", 2, 50.0, 50.0, 50.0),   // nobody we hold a stat line for
+            ]);
+            tx.Commit();
+            Assert.Equal(2, rated);
+        }
+
+        var squad = StandingsRepository.TeamPlayers(_db, Current, Team, Current);
+
+        var rated1 = squad.Single(p => p.PlayerName == "Rated");
+        Assert.Equal((71.9, 65.8), (rated1.Idr, rated1.Rpv));
+        // SBV is this tier's own, not the other tier's 88.
+        Assert.Equal(59.6, rated1.Sbv);
+        Assert.Null(squad.Single(p => p.PlayerName == "Unrated").Idr);
+        Assert.Equal([Current], PlayerStatsRepository.SeasonsWithRatings(_db));
+    }
     [Fact]
     public void TheTeamCanSitAnywhereInTheList()
     {

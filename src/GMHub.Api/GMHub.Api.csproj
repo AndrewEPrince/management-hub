@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The hub without its window: every request the hub's pages can make, and the configuration
+    behind them. The desktop app hosts it in a WebView; the GM Hub Server hosts the same code
+    behind a web address. Nothing here may depend on WPF or on any one host.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\GMHub.Core\GMHub.Core.csproj" />
+    <ProjectReference Include="..\GMHub.Data\GMHub.Data.csproj" />
+    <ProjectReference Include="..\GMHub.Sync\GMHub.Sync.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>GMHub.App</RootNamespace>
+  </PropertyGroup>
+
+</Project>

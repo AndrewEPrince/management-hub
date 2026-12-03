@@ -358,6 +358,10 @@ public static class StandingsRepository
         public long? Goals { get; set; }
         public long? Assists { get; set; }
         public long? Saves { get; set; }
+        /// <summary>IDR and RPV for this season in this tier, from the RPV sheet. Null when
+        /// that sheet has not been read for the season, or has no figure for the player.</summary>
+        public double? Idr { get; set; }
+        public double? Rpv { get; set; }
         public long? Mmr { get; set; }
         public long FromRoster { get; set; }
 
@@ -404,10 +408,11 @@ public static class StandingsRepository
             )
             SELECT COALESCE(ps.player_name, sq.player_name) AS PlayerName,
                    sq.rsc_id AS RscId,
-                   sbv.sbv AS Sbv,
+                   COALESCE(ps.sbv, sbv.sbv) AS Sbv,   -- this tier's own SBV when held
                    ps.games_played AS GamesPlayed,
                    ps.wins AS Wins, ps.losses AS Losses, ps.win_pct AS WinPct,
                    ps.goals AS Goals, ps.assists AS Assists, ps.saves AS Saves,
+                   ps.idr AS Idr, ps.rpv AS Rpv,
                    pool.current_mmr AS Mmr,
                    CASE WHEN ps.rsc_id IS NULL THEN 1 ELSE 0 END AS FromRoster,
                    ps.team AS StatTeams
