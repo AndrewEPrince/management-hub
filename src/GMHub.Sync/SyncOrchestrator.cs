@@ -61,6 +61,9 @@ public sealed record SyncOptions(
 
     /// <summary>The RPV sheet's tab holding each player's IDR and RPV, one row per tier.</summary>
     public string RpvAggregateRange { get; init; } = "Aggregate RPV";
+
+    /// <summary>The tab of a season's RPV sheet holding the MMR players carried that season.</summary>
+    public string RpvContractsRange { get; init; } = "Contracts";
     /// <summary>Team-level records, on the same season sheet as "Player Stats".</summary>
     public string TeamStatsRange { get; init; } = "Team Stats";
     /// <summary>
@@ -806,11 +809,45 @@ public sealed class SyncOrchestrator(
             var ratingsLoaded = new List<string>();
             var skipped = 0;
 
+            // Each season's MMR, for the career trend. A finished season is read once. The
+            // newest is read every time: its MMR is still moving.
+            var storedMmr = PlayerStatsRepository.SeasonsWithMmr(connection)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            static int SeasonNumber(string? s) => int.TryParse(new string((s ?? "").Where(char.IsDigit).ToArray()), out var n) ? n : 0;
+            var newestSeason = sheets
+                .Where(s => !SbvSheetMapper.IsExcludedTitle(s.Title))
+                .Select(s => SbvSheetMapper.SeasonFromTitle(s.Title))
+                .Where(s => s is not null)
+                .OrderByDescending(SeasonNumber).FirstOrDefault();
+            var mmrLoaded = new List<string>();
+
             foreach (var sheet in sheets)
             {
                 if (SbvSheetMapper.IsExcludedTitle(sheet.Title)) continue;
                 var season = SbvSheetMapper.SeasonFromTitle(sheet.Title);
                 if (season is null) continue;
+
+                if (!storedMmr.Contains(season) || string.Equals(season, newestSeason, StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        var mmrGrid = await sheetsClient.GetValuesAsync(sheet.SpreadsheetId, options.RpvContractsRange, ct);
+                        var (mmrRows, mw) = SeasonMmrMapper.Parse(mmrGrid);
+                        warnings.AddRange(mw.Select(x => $"{season} MMR: {x}"));
+                        if (mmrRows.Count > 0)
+                        {
+                            using var mmrTx = connection.BeginTransaction();
+                            PlayerStatsRepository.ApplySeasonMmr(connection, mmrTx, season,
+                                mmrRows.Select(r => (r.RscId, r.Mmr)), syncedAt);
+                            mmrTx.Commit();
+                            if (!storedMmr.Contains(season)) mmrLoaded.Add($"{season} ({mmrRows.Count})");
+                        }
+                    }
+                    catch
+                    {
+                        // Sheets before S17 have no such tab. Those seasons simply have no MMR.
+                    }
+                }
 
                 // IDR and RPV live on another tab of the same sheet. Read once per season, like
                 // the demos: a season that already has them is left alone.
@@ -874,6 +911,7 @@ public sealed class SyncOrchestrator(
                 ? $"extras: {string.Join(", ", loaded)}" + (skipped > 0 ? $"; {skipped} already held" : "")
                 : $"extras: nothing new ({skipped} season(s) already held)";
             if (ratingsLoaded.Count > 0) rpvNote += $"; IDR/RPV: {string.Join(", ", ratingsLoaded)}";
+            if (mmrLoaded.Count > 0) rpvNote += $"; season MMR: {string.Join(", ", mmrLoaded)}";
         });
 
         await TrySync("Standings", async () =>

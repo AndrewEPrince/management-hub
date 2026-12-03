@@ -120,6 +120,26 @@ public static class PlayerStatsRepository
             ORDER BY MAX(season_num) DESC;
             """).ToList();
 
+    /// <summary>
+    /// Records what players' MMR was in a season, replacing what was held for that season.
+    /// </summary>
+    /// <returns>How many players were given a figure.</returns>
+    public static int ApplySeasonMmr(
+        SqliteConnection connection, SqliteTransaction transaction, string season,
+        IEnumerable<(string RscId, double Mmr)> rows, string syncedAt)
+        => connection.Execute(
+            """
+            INSERT INTO player_season_mmr (rsc_id, season, mmr, synced_at)
+            VALUES (@RscId, @season, @Mmr, @syncedAt)
+            ON CONFLICT(rsc_id, season) DO UPDATE SET mmr = excluded.mmr, synced_at = excluded.synced_at;
+            """,
+            rows.Select(r => new { r.RscId, season, r.Mmr, syncedAt }),
+            transaction);
+
+    /// <summary>Seasons whose MMR has been read, so a sync can skip the finished ones.</summary>
+    public static IReadOnlyList<string> SeasonsWithMmr(SqliteConnection connection)
+        => connection.Query<string>("SELECT DISTINCT season FROM player_season_mmr;").ToList();
+
     public static void DeleteSeason(SqliteConnection connection, string season)
         => connection.Execute("DELETE FROM player_stats WHERE season = @season;", new { season });
 

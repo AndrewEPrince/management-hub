@@ -53,6 +53,10 @@ public sealed class SeasonStat
     public double? Idr { get; set; }
     public double? Rpv { get; set; }
 
+    /// <summary>The MMR the player carried that season, from the season's RPV sheet. Null
+    /// before S17, and for any season the league's sheet gives them none.</summary>
+    public double? Mmr { get; set; }
+
     /// <summary>Demos come as season totals only, so per-game is derived.</summary>
     public double? DemosInflictedPg => PerGame(DemosInflicted);
     public double? DemosTakenPg => PerGame(DemosTaken);
@@ -415,7 +419,9 @@ public static class PlayerProfileRepository
                    -- figure held for the whole season.
                    COALESCE(s.sbv, (SELECT sb.sbv FROM sbv_snapshots sb
                                     WHERE sb.rsc_id = s.rsc_id AND sb.season = s.season)) AS Sbv,
-                   s.idr AS Idr, s.rpv AS Rpv
+                   s.idr AS Idr, s.rpv AS Rpv,
+                   (SELECT m.mmr FROM player_season_mmr m
+                    WHERE m.rsc_id = s.rsc_id AND m.season = s.season) AS Mmr
             FROM player_stats s
             LEFT JOIN tiers t ON t.tier_id = s.tier_id
             WHERE s.rsc_id = @rscId

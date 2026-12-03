@@ -230,7 +230,7 @@ const PROFILE_PARTS = [
   { key: "typical", name: "Typical output", stats: [["score", "Score / game"], ["goals", "Goals / game"], ["assists", "Assists / game"],
       ["saves", "Saves / game"], ["shots", "Shots / game"], ["shooting_pct", "Shooting %"], ["demos_inflicted", "Demos inflicted / game"],
       ["demos_taken", "Demos taken / game"], ["win_pct", "Win %"]] },
-  { key: "trend", name: "Career trend", stats: [["score", "Score / game"], ["goals", "Goals / game"], ["assists", "Assists / game"],
+  { key: "trend", name: "Career trend", stats: [["mmr", "MMR"], ["score", "Score / game"], ["goals", "Goals / game"], ["assists", "Assists / game"],
       ["saves", "Saves / game"], ["shots", "Shots / game"], ["shooting", "Shooting %"], ["win", "Win %"], ["games", "Games"]] },
   { key: "seasons", name: "Season by season", stats: [["tier", "Tier"], ["team", "Team"], ["gp", "GP"], ["wl", "W–L"], ["win", "Win%"],
       ["sbv", "SBV"], ["idr", "IDR"], ["rpv", "RPV"], ["score", "Score"], ["g", "G"], ["a", "A"], ["sv", "Sv"], ["sh", "Sh%"], ["mvp", "MVP"]] },
@@ -381,6 +381,9 @@ function careerRows(p) {
   // Oldest → newest, so a sparkline reads left to right as time.
   const chrono = [...p.seasons].reverse();
   const specs = [
+    // What the league rated them at each season, from S17 on. A player in two tiers in one
+    // season has two lines for it carrying the same MMR, which draws as a flat step.
+    ["mmr", "MMR", (s) => s.mmr, false, 0],
     ["score", "Score / game", (s) => s.scorePg, false, 1],
     ["goals", "Goals / game", (s) => s.goalsPg, false, 2],
     ["assists", "Assists / game", (s) => s.assistsPg, false, 2],
